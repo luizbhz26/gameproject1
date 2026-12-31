@@ -58,7 +58,7 @@ interface Card { root: HTMLElement; portrait: string; set: (name: string, text: 
 
 function makeCard(id: HeroId): Card {
   const root = document.createElement('article');
-  root.innerHTML = `<canvas width="46" height="52"></canvas>
+  root.innerHTML = `<canvas width="69" height="78"></canvas>
     <div><h3><b data-f="name"></b><span data-f="level"></span></h3><p class="class" data-f="class"></p><p class="stats" data-f="stats"></p></div>
     <div class="acts"><button type="button" class="level go"><span data-f="up"></span><span data-f="cost"></span></button>
     <button type="button" class="talents"></button><button type="button" class="party"></button></div>`;
@@ -93,8 +93,8 @@ function drawPortrait(card: Card, id: HeroId) {
   card.portrait = key;
   const figure = new Figure(lookFor(...(key.split(':') as [string, string])));
   const ctx = card.root.querySelector('canvas')!.getContext('2d')!;
-  ctx.clearRect(0, 0, 46, 52);
-  ctx.drawImage(figure.draw({ ...REST, time: 0.4 }), 23 - figure.ox - 2, 50 - figure.oy);
+  ctx.clearRect(0, 0, 69, 78);
+  ctx.drawImage(figure.draw({ ...REST, time: 0.4 }), 30 - figure.ox, 75 - figure.oy);
 }
 
 function setText(el: HTMLElement, text: string) { if (el.textContent !== text) el.textContent = text; }

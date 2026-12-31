@@ -10,9 +10,9 @@ import { FogFilter, GradeFilter } from './shaders';
 import { makeTextures, pixelTexture } from './textures';
 
 const SCALE = 3;
-const HERO_SLOTS: [number, number][] = [[176, 16], [138, 24], [102, 13], [68, 21]];
-const ENEMY_SLOTS: [number, number][] = [[286, 17], [326, 25], [366, 13], [404, 21]];
-const BOSS_SLOT: [number, number] = [334, 24];
+const HERO_SLOTS: [number, number][] = [[178, 18], [139, 30], [101, 15], [64, 26]];
+const ENEMY_SLOTS: [number, number][] = [[290, 19], [330, 31], [370, 15], [410, 27]];
+const BOSS_SLOT: [number, number] = [338, 30];
 /** Distância percorrida entre um combate e outro. */
 const MARCH = 230;
 const ATTACK_TIME = 0.66;
@@ -59,8 +59,8 @@ class Actor {
   readonly facing: 1 | -1;
 
   constructor(public unit: Unit, readonly look: Look, readonly key: string, tex: Textures) {
-    this.figure = new Figure(look);
     this.facing = unit.side === 'hero' ? 1 : -1;
+    this.figure = new Figure(look, this.facing < 0);
     this.texture = pixelTexture(this.figure.draw(REST));
     const make = () => {
       const s = new Sprite(this.texture);
@@ -69,7 +69,7 @@ class Actor {
       return s;
     };
     this.shadow = new Sprite({ texture: tex.shadow, anchor: 0.5, tint: 0x000000 });
-    this.shadow.setSize(34 * look.scale * (look.kind === 'beast' ? 1.25 : 1), 7 * look.scale);
+    this.shadow.setSize(44 * look.scale * (look.kind === 'beast' ? 1.25 : 1), 9 * look.scale);
     this.mirror = make();
     this.mirror.scale.y = -0.55;
     this.mirror.alpha = 0.13;
@@ -87,7 +87,9 @@ class Actor {
     return [this.x + (tx - this.figure.ox) * this.facing, this.y + ty - this.figure.oy];
   }
 
-  update(dt: number, time: number, tint: number) {
+  /** `redraw` falso só move o ator, sem refazer a pose. */
+  update(dt: number, time: number, scene: Scene, redraw = true) {
+    this.figure.rim = scene.light.color;
     if (this.attack >= 0) { this.attack += dt / ATTACK_TIME; if (this.attack >= 1) this.attack = -1; }
     if (this.cast >= 0) { this.cast += dt / CAST_TIME; if (this.cast >= 1) this.cast = -1; }
     this.hit = Math.max(0, this.hit - dt * 4.5);
@@ -101,12 +103,14 @@ class Actor {
       time: stunned ? this.offset : time + this.offset, walk: Math.max(this.walk, clamp(Math.abs(goal - this.dash) / 30)),
       attack: this.attack, cast: this.cast, hit: smooth(this.hit), dissolve: this.dissolve,
     };
-    this.figure.draw(pose);
-    this.texture.source.update();
+    if (redraw) {
+      this.figure.draw(pose);
+      this.texture.source.update();
+    }
 
     this.root.position.set(snap(this.x), snap(this.y));
     this.root.zIndex = this.y;
-    this.body.tint = tint;
+    this.body.tint = scene.tint;
     this.flash.alpha = this.hit > 0.55 ? 0.75 : 0;
     const [tx, ty] = this.figure.tip;
     const pulse = 0.85 + Math.sin(time * 9 + this.offset) * 0.1 + (this.cast >= 0 ? Math.sin(this.cast * Math.PI) * 1.6 : 0);
@@ -162,6 +166,9 @@ export class Stage {
   private fade = 1;
   private freeze = 0;
   private veil = 1;
+  private frame = 0;
+  /** Média móvel, em ms, de quanto custaria redesenhar todos os atores num quadro. */
+  private drawCost = 0;
   private pointer = { x: 0, y: 0, tx: 0, ty: 0 };
   private readonly calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -281,7 +288,7 @@ export class Stage {
       f.u.uBand.set([[0.32, 0.72], [0.45, 0.78], [0.68, 0.95]][i]);
     });
 
-    const target = this.battle?.phase === 'fight' ? 1.13 : 1.06;
+    const target = this.battle?.phase === 'fight' ? 1.09 : 1.05;
     this.zoom += (target - this.zoom) * Math.min(1, dt * 1.6);
     const quake = this.calm ? 0 : this.shake;
     this.shake = Math.max(0, this.shake - dt * 14);
@@ -465,13 +472,13 @@ export class Stage {
         if (!actor || !target) continue;
         actor.attack = 0;
         actor.cast = -1;
-        const reach = (actor.look.kind === 'beast' ? 24 : 27) * actor.look.scale + 6;
+        const reach = (actor.look.kind === 'beast' ? 30 : 40) * actor.look.scale;
         actor.dashTo = (target.homeX - actor.homeX) - reach * actor.facing;
         if (actor.dashTo * actor.facing < 0) actor.dashTo = 0;
         const delay = actor.ranged ? 0.46 : 0.28;
         this.impact.set(e.uid, delay);
         if (actor.ranged) this.later(0.28, () => this.projectile(actor.tip, [target.x, target.y - target.height * 0.55], 0.18, [0xffffff, actor.look.glow], actor.look.weapon === 'bow'));
-        else this.later(delay - 0.05, () => this.slash(target.x - 3 * actor.facing, target.y - target.height * 0.5, 17 * Math.sqrt(actor.look.scale), actor.facing, 0xe8e4dc));
+        else this.later(delay - 0.05, () => this.slash(target.x - 3 * actor.facing, target.y - target.height * 0.5, 24 * Math.sqrt(actor.look.scale), actor.facing, 0xe8e4dc));
       } else if (e.type === 'skill') {
         const caster = this.find(e.uid);
         if (!caster) continue;
@@ -575,7 +582,11 @@ export class Stage {
     this.moveScene(dt);
     this.moveParticles(dt, moved);
 
-    for (const a of this.actors) {
+    const started = performance.now();
+    this.frame++;
+    // Em aparelhos lentos, os atores se revezam: a pose muda menos vezes, o movimento segue liso.
+    const every = this.drawCost > 14 ? 3 : this.drawCost > 7 ? 2 : 1;
+    for (const [i, a] of this.actors.entries()) {
       const slot = a.homeX;
       a.walk = a.unit.side === 'hero' ? pace : 0;
       const dead = a.unit.hp <= 0 && a.pending <= 0;
@@ -583,15 +594,16 @@ export class Stage {
       a.dissolve = clamp(a.dissolve + dt * (dead ? 1.3 : -2));
       if (dead && was < 1) this.burst(a.x + rand(-9, 9) * a.look.scale, a.y - rand(0, a.height), a.unit.boss ? 5 : 2, [a.look.glow, 0xffffff, 0x9a8a80], 26, { gravity: -46, life: rand(0.5, 1.3) });
       if (a.unit.side === 'enemy') a.homeX = slot + ahead;
-      a.update(dt, this.time, this.scene.tint);
+      a.update(dt, this.time, this.scene, (this.frame + i) % every === 0);
       a.homeX = slot;
       a.shownHp += (a.unit.hp / a.unit.maxHp - a.shownHp) * Math.min(1, dt * 6);
       a.root.visible = a.dissolve < 1;
     }
+    this.drawCost += ((performance.now() - started) * every - this.drawCost) * 0.05;
     this.ghosts = this.ghosts.filter((a) => {
       a.homeX -= moved;
       a.dissolve = clamp(a.dissolve + dt * 1.6);
-      a.update(dt, this.time, this.scene.tint);
+      a.update(dt, this.time, this.scene);
       if (a.dissolve < 1) return true;
       a.destroy();
       return false;
@@ -632,7 +644,7 @@ export class Stage {
       const u = a.unit;
       if (u.hp <= 0 || a.dissolve > 0.5) continue;
       const [sx, sy] = this.toScreen(a.x, a.y - a.height);
-      const w = u.boss ? 0 : 26, x = snap(sx / SCALE - w / 2), y = snap(sy / SCALE - 5);
+      const w = u.boss ? 0 : 30, x = snap(sx / SCALE - w / 2), y = snap(sy / SCALE - 5);
       if (!u.boss) {
         g.rect(x - 1, y - 1, w + 2, 4).fill(0x08060a);
         g.rect(x, y, w * a.shownHp, 2).fill(0xd8c090);

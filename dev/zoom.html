@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>Zoom</title>
+<style>body{margin:8px;background:#6a6670;color:#eee;font:12px sans-serif}canvas{image-rendering:pixelated}</style><div id="f"></div>
+<script type="module">
+import { Figure, LOOKS, REST } from '/src/art/figures.ts';
+const q = new URLSearchParams(location.search), z = +(q.get('z') || 5);
+const poses = { parado: REST, passoA: { ...REST, time: .1, walk: 1 }, passoB: { ...REST, time: .31, walk: 1 }, arma: { ...REST, attack: .28 }, golpe: { ...REST, attack: .47 }, magia: { ...REST, cast: .6 } };
+for (const id of q.get('ids').split(',')) { const row = document.createElement('div');
+  for (const p of (q.get('p') || Object.keys(poses).join()).split(',')) { const c = new Figure(LOOKS[id]).draw(poses[p]); c.style.width = c.width * z + 'px'; row.append(c); } document.getElementById('f').append(row); }
+document.title = 'ok';
+</script>

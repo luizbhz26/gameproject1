@@ -1,14 +1,12 @@
 // Rasterizador mínimo de pixel art: escreve pixels inteiros, sem suavização.
 
 export type Color = number; // 0xRRGGBB
-/** Tons do mais escuro ao mais claro. */
-export type Ramp = readonly [Color, Color, Color, Color];
 
 export const mix = (a: Color, b: Color, t: number): Color => {
   const ch = (s: number) => Math.round(((a >> s) & 255) + (((b >> s) & 255) - ((a >> s) & 255)) * t) << s;
   return ch(16) | ch(8) | ch(0);
 };
-const pack = (c: Color, a = 255) => ((a << 24) | ((c & 255) << 16) | (c & 0xff00) | (c >> 16)) >>> 0;
+export const pack = (c: Color, a = 255) => ((a << 24) | ((c & 255) << 16) | (c & 0xff00) | (c >> 16)) >>> 0;
 
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 export const bayer = (x: number, y: number) => (BAYER[(y & 3) * 4 + (x & 3)] + 0.5) / 16;
@@ -53,7 +51,8 @@ export class Pix {
     for (let j = Math.max(0, y); j < Math.min(this.h, y + h); j++) for (let i = x; i < x + w; i++) this.set(i, j, c);
   }
 
-  poly(points: number[], color: Color | ((x: number, y: number) => Color | null)) {
+  /** A função de cor recebe também a posição na linha, de -1 (borda esquerda) a 1 (direita). */
+  poly(points: number[], color: Color | ((x: number, y: number, u: number) => Color | null)) {
     let top = Infinity, bottom = -Infinity;
     for (let i = 1; i < points.length; i += 2) { top = Math.min(top, points[i]); bottom = Math.max(bottom, points[i]); }
     const n = points.length;
@@ -66,25 +65,11 @@ export class Pix {
       }
       cuts.sort((a, b) => a - b);
       for (let i = 0; i + 1 < cuts.length; i += 2) {
-        for (let x = Math.round(cuts[i]); x <= Math.round(cuts[i + 1]); x++) {
-          const c = typeof color === 'number' ? color : color(x, y);
+        const from = Math.round(cuts[i]), to = Math.round(cuts[i + 1]);
+        for (let x = from; x <= to; x++) {
+          const c = typeof color === 'number' ? color : color(x, y, to > from ? ((x - from) / (to - from)) * 2 - 1 : 0);
           if (c !== null) this.set(x, y, c);
         }
-      }
-    }
-  }
-
-  /** Segmento arredondado com volume: a luz vem de cima e da esquerda. */
-  limb(x1: number, y1: number, x2: number, y2: number, r1: number, r2: number, ramp: Ramp) {
-    const r = Math.max(r1, r2) + 1;
-    const dx = x2 - x1, dy = y2 - y1, len = dx * dx + dy * dy || 1e-6;
-    for (let y = Math.floor(Math.min(y1, y2) - r); y <= Math.max(y1, y2) + r; y++) {
-      for (let x = Math.floor(Math.min(x1, x2) - r); x <= Math.max(x1, x2) + r; x++) {
-        const t = Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / len));
-        const ox = x - (x1 + dx * t), oy = y - (y1 + dy * t), rad = r1 + (r2 - r1) * t;
-        if (ox * ox + oy * oy > rad * rad + 0.2) continue;
-        const light = 0.5 - (ox * 0.6 + oy * 0.8) / (2 * rad + 0.5);
-        this.set(x, y, ramp[Math.max(0, Math.min(3, Math.floor(light * 4)))]);
       }
     }
   }
@@ -126,19 +111,5 @@ export class Pix {
       if (!data[i] && (data[i - 1] || data[i + 1] || data[i - w] || data[i + w])) edge.push(i);
     }
     for (const i of edge) data[i] = mark;
-  }
-
-  /** Clareia a borda superior de cada forma: a silhueta recebe a luz do céu. */
-  rim(c: Color, amount: number) {
-    const { data, w, h } = this;
-    const lit: number[] = [];
-    for (let y = 1; y < h; y++) for (let x = 0; x < w; x++) {
-      const i = y * w + x;
-      if (data[i] && !data[i - w]) lit.push(i);
-    }
-    for (const i of lit) {
-      const p = data[i];
-      data[i] = pack(mix(((p & 255) << 16) | (p & 0xff00) | ((p >> 16) & 255), c, amount));
-    }
   }
 }

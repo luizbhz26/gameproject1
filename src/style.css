@@ -47,11 +47,11 @@ h2 { font-size: 22px; }
 #amount button { min-width: 52px; margin-left: -1px; padding-inline: 10px; }
 #amount [aria-pressed=true] { background: var(--ash); color: #1a1412; }
 #heroes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 370px), 1fr)); gap: 10px; }
-.hero { display: grid; grid-template-columns: 92px 1fr; gap: 4px 12px; background: var(--panel); border: 1px solid var(--line); padding: 10px; }
+.hero { display: grid; grid-template-columns: 104px 1fr; gap: 4px 12px; background: var(--panel); border: 1px solid var(--line); padding: 10px; }
 .hero.out { background: #100d11; }
 .hero.out canvas { filter: grayscale(.8) brightness(.65); }
 .hero.locked canvas { filter: brightness(0) opacity(.75); }
-.hero canvas { grid-row: 1 / 3; width: 92px; height: 104px; image-rendering: pixelated; background: linear-gradient(#2a2229, #120e12); }
+.hero canvas { grid-row: 1 / 3; width: 104px; height: 117px; image-rendering: pixelated; background: linear-gradient(#2a2229, #120e12); }
 .hero h3 { font-size: 19px; display: flex; justify-content: space-between; gap: 8px; }
 .hero h3 span { font: 700 16px 'Alegreya Sans', sans-serif; color: var(--ash); white-space: nowrap; }
 .hero .class { color: var(--dim); }
@@ -96,8 +96,8 @@ dialog::backdrop { background: #050306d9; }
   header, footer { padding-inline: 12px; }
   main { padding-inline: 0; }
   #party { padding-inline: 12px; }
-  #stage { border-inline: 0; aspect-ratio: 480 / 302; }
-  #stage canvas { width: 116%; margin-left: -8%; }
+  #stage { border-inline: 0; aspect-ratio: 480 / 286; }
+  #stage canvas { width: 110%; margin-left: -5%; }
   .branches { grid-template-columns: 1fr; }
   .branch .lore { min-height: 0; }
   .detail { grid-template-columns: 1fr; }
