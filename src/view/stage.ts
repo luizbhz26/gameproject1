@@ -1,18 +1,20 @@
 // Palco em PixiJS: mostra a simulação, mas nunca a altera.
-import { Application, BitmapText, Container, Graphics, Sprite, Texture, TilingSprite } from 'pixi.js';
+import { Application, BitmapFont, BitmapText, Container, Sprite, Texture, TilingSprite } from 'pixi.js';
 import 'pixi.js/unsafe-eval';
 import { GROUND_Y, VIEW_H, VIEW_W, buildScene, type Layer, type Scene } from '../art/scenery';
 import { heroLook, itemColor, lookKey } from '../art/dress';
 import { Figure, REST, isRanged, lookFor, type Look, type Pose } from '../art/figures';
-import { BALANCE, STATUS, type Scenery, type SkillFx } from '../data';
+import { mix } from '../art/pix';
+import { BALANCE, ELITES, STATUS, type Scenery, type SkillFx, type StatusKind, type Trigger } from '../data';
 import { zoneOf, type Battle, type Game, type GameEvent, type Unit } from '../engine';
 import { compact } from '../format';
 import { itemName, type Item } from '../gear';
 import { Ambience } from './ambience';
+import { Effects, FX, SCALE, clamp, paletteOf, pick, rand, smooth, snap, type Caster, type Palette, type Particle } from './effects';
+import { AuraFilter, Ink } from './ink';
 import { FogFilter, GradeFilter } from './shaders';
 import { makeTextures, pixelTexture, type Textures } from './textures';
 
-const SCALE = 3;
 const HERO_SLOTS: [number, number][] = [[178, 18], [139, 30], [101, 15], [64, 26]];
 const ENEMY_SLOTS: [number, number][] = [[290, 19], [330, 31], [370, 15], [410, 27]];
 const BOSS_SLOT: [number, number] = [338, 30];
@@ -20,29 +22,22 @@ const BOSS_SLOT: [number, number] = [338, 30];
 const MARCH = 230;
 const ATTACK_TIME = 0.66;
 const CAST_TIME = 0.8;
+/** A partir desta recarga, a habilidade é tratada como suprema. */
+const ULTIMATE = 20;
 
-const FX_COLOR: Record<SkillFx, number[]> = {
-  fire: [0xfff0b0, 0xffb040, 0xf0641c, 0x8c2410], holy: [0xffffff, 0xfff0b8, 0xe8c468], dark: [0xe0b0ff, 0x9a50d8, 0x4a2080],
-  blade: [0xffffff, 0xd8dce8, 0x9aa0b0], arrow: [0xffffff, 0xd8e0b0], poison: [0xd8f070, 0x90b838, 0x4c6a24],
-  bone: [0xf4ecd0, 0xb8ac8c, 0x746a54], blood: [0xff6a5a, 0xc8202c, 0x700e18],
+interface Floating {
+  text: BitmapText; key: string; amount: number; x: number; y: number; vy: number; life: number; max: number; age: number; w: number; h: number;
+  /** Quanto ainda falta subir para dar lugar a um texto mais novo. */
+  push: number;
+}
+
+/** Os elites são um pouco maiores que os comuns. */
+const lookOf = (u: Unit): Look => {
+  const look = lookFor(u.sprite);
+  return u.elite ? { ...look, scale: look.scale * (u.elite === 'colossal' ? 1.2 : 1.08) } : look;
 };
 
-const clamp = (v: number) => Math.max(0, Math.min(1, v));
-const smooth = (v: number) => { const t = clamp(v); return t * t * (3 - 2 * t); };
-const snap = (v: number) => Math.round(v * SCALE) / SCALE;
-const rand = (a: number, b: number) => a + Math.random() * (b - a);
-const pick = <T,>(list: T[]) => list[Math.floor(Math.random() * list.length)];
-
-interface Particle {
-  sprite: Sprite; x: number; y: number; vx: number; vy: number; gravity: number; life: number; max: number; size: number;
-  /** Partículas do ambiente acompanham a câmera nesta profundidade. */
-  depth: number; wobble: number;
-}
-interface Effect { time: number; duration: number; draw: (g: Graphics, p: number) => void }
-interface Floating { text: BitmapText; x: number; y: number; vx: number; vy: number; life: number; max: number }
-interface Timer { at: number; run: () => void }
-
-class Actor {
+class Actor implements Caster {
   readonly root = new Container();
   readonly figure: Figure;
   readonly texture: Texture;
@@ -51,37 +46,62 @@ class Actor {
   private readonly mirror: Sprite;
   private readonly glow: Sprite;
   private readonly shadow: Sprite;
+  private readonly echoes: Sprite[];
+  private readonly lags = [0, 0];
+  private halo?: { sprite: Sprite; filter: AuraFilter };
+  /** Caminho da ponta da arma: ângulo e distância a partir do ombro. */
+  private trail: { a: number; r: number; at: number }[] = [];
+  readonly label?: BitmapText;
   x = 0; y = 0;
   homeX = 0;
   dash = 0; dashTo = 0;
   attack = -1; cast = -1; hit = 0; dissolve = 0; walk = 0;
-  shownHp = 1;
+  /** Fúria da segunda fase, de 0 a 1. */
+  rage = 0; raging = false;
+  /** Vida mostrada na barra e o rastro claro que a segue. */
+  bar = 1; shownHp = 1;
   pending = 0;
+  /** Já caiu nesta luta; `downed` segura no chão quem está sendo reerguido. */
+  fallen = false; downed = 0;
   readonly offset = Math.random() * 10;
   readonly facing: 1 | -1;
 
   styled = '';
 
-  constructor(public unit: Unit, look: Look, readonly key: string, tex: Textures) {
+  constructor(public unit: Unit, look: Look, readonly key: string, tex: Textures, halo: Texture) {
     this.facing = unit.side === 'hero' ? 1 : -1;
     this.figure = new Figure(look, this.facing < 0);
     this.texture = pixelTexture(this.figure.draw(REST));
-    const make = () => {
-      const s = new Sprite(this.texture);
-      s.anchor.set(this.figure.ox / this.figure.pix.w, this.figure.oy / this.figure.pix.h);
-      s.scale.x = this.facing;
-      return s;
-    };
     this.shadow = new Sprite({ texture: tex.shadow, anchor: 0.5, tint: 0x000000 });
     this.shadow.setSize(44 * look.scale * (look.kind === 'beast' ? 1.25 : 1), 9 * look.scale);
-    this.mirror = make();
+    this.mirror = this.copy();
     this.mirror.scale.y = -0.55;
     this.mirror.alpha = 0.13;
-    this.body = make();
-    this.flash = make();
+    this.echoes = [this.copy(), this.copy()];
+    this.body = this.copy();
+    this.flash = this.copy();
     this.flash.blendMode = 'add';
-    this.glow = new Sprite({ texture: tex.glow, anchor: 0.5, tint: look.glow, blendMode: 'add' });
-    this.root.addChild(this.shadow, this.mirror, this.body, this.flash, this.glow);
+    this.glow = new Sprite({ texture: halo, anchor: 0.5, tint: look.glow, blendMode: 'add' });
+    this.root.addChild(this.shadow, this.mirror, ...this.echoes, this.body, this.flash, this.glow);
+    if (unit.elite) {
+      const { name, color } = ELITES[unit.elite];
+      this.addHalo(color);
+      this.label = new BitmapText({ text: name, anchor: 0.5, style: TEXT });
+      this.label.tint = paletteOf(color)[1];
+    }
+  }
+
+  private copy() {
+    const s = new Sprite(this.texture);
+    s.anchor.set(this.figure.ox / this.figure.pix.w, this.figure.oy / this.figure.pix.h);
+    s.scale.x = this.facing;
+    return s;
+  }
+  private addHalo(color: number) {
+    const sprite = this.copy(), filter = new AuraFilter(color);
+    sprite.filters = [filter];
+    this.root.addChildAt(sprite, 2);
+    this.halo = { sprite, filter };
   }
 
   get look() { return this.figure.look; }
@@ -94,26 +114,41 @@ class Actor {
 
   get ranged() { return isRanged(this.look); }
   get height() { return this.figure.height; }
+  get size() { return Math.sqrt(this.look.scale); }
   get tip(): [number, number] {
     const [tx, ty] = this.figure.tip;
     return [this.x + (tx - this.figure.ox) * this.facing, this.y + ty - this.figure.oy];
   }
+  /** Cores dos golpes comuns. */
+  get palette(): Palette {
+    const { flare, glow } = this.look;
+    return flare !== undefined ? paletteOf(flare) : this.ranged || this.rage > 0.5 ? paletteOf(glow) : FX.blade;
+  }
+  get blow() {
+    const { kind, weapon } = this.look;
+    return kind === 'beast' || weapon === 'claws' ? 'claw' : weapon === 'spear' ? 'pierce' : weapon === 'sword' ? 'blade' : 'heavy';
+  }
+  enrage() {
+    this.raging = true;
+    if (!this.halo) this.addHalo(this.look.glow);
+  }
 
   /** `redraw` falso só move o ator, sem refazer a pose. */
-  update(dt: number, time: number, scene: Scene, redraw = true) {
+  update(dt: number, time: number, scene: Scene, redraw: boolean, fx: Effects) {
     this.figure.rim = scene.light.color;
     if (this.attack >= 0) { this.attack += dt / ATTACK_TIME; if (this.attack >= 1) this.attack = -1; }
     if (this.cast >= 0) { this.cast += dt / CAST_TIME; if (this.cast >= 1) this.cast = -1; }
     this.hit = Math.max(0, this.hit - dt * 4.5);
+    if (this.raging) this.rage += (1 - this.rage) * Math.min(1, dt * 2.6);
     const a = this.attack;
     const goal = a < 0 || this.ranged ? 0 : a < 0.12 ? 0 : a < 0.62 ? this.dashTo : this.dashTo * (1 - smooth((a - 0.62) / 0.38));
     this.dash += (goal - this.dash) * Math.min(1, dt * 17);
     this.x = this.homeX + this.dash;
 
     const stunned = this.unit.statuses.some((s) => s.kind === 'stun');
-    const pose: Pose = {
+    const pose: Pose & { rage?: number } = {
       time: stunned ? this.offset : time + this.offset, walk: Math.max(this.walk, clamp(Math.abs(goal - this.dash) / 30)),
-      attack: this.attack, cast: this.cast, hit: smooth(this.hit), dissolve: this.dissolve,
+      attack: this.attack, cast: this.cast, hit: smooth(this.hit), dissolve: this.dissolve, rage: this.rage,
     };
     if (redraw) {
       this.figure.draw(pose);
@@ -123,20 +158,88 @@ class Actor {
     this.root.position.set(snap(this.x), snap(this.y));
     this.root.zIndex = this.y;
     this.body.tint = scene.tint;
-    this.flash.alpha = this.hit > 0.55 ? 0.75 : 0;
+    // O mesmo recorte serve ao clarão do golpe e à luz das magias próximas.
+    const struck = this.hit > 0.55, lit = struck ? null : fx.lightAt(this.x, this.y - this.height * 0.5);
+    this.flash.tint = lit ? lit.color : 0xffffff;
+    this.flash.alpha = lit ? lit.power * 0.6 : 0.75;
+    this.flash.visible = this.flash.alpha > 0.02;
     const [tx, ty] = this.figure.tip;
-    const pulse = 0.85 + Math.sin(time * 9 + this.offset) * 0.1 + (this.cast >= 0 ? Math.sin(this.cast * Math.PI) * 1.6 : 0);
+    const pulse = 0.85 + Math.sin(time * 9 + this.offset) * 0.1 + (this.cast >= 0 ? Math.sin(this.cast * Math.PI) * 1.6 : 0) + this.rage * 0.4;
     this.glow.position.set((tx - this.figure.ox) * this.facing, ty - this.figure.oy);
-    this.glow.scale.set(0.42 * pulse * Math.sqrt(this.look.scale));
+    this.glow.scale.set(0.21 * pulse * this.size);
     this.glow.alpha = (this.ranged || this.cast >= 0 ? 0.6 : this.look.flare !== undefined ? 0.5 : 0.22) * (1 - this.dissolve);
     this.shadow.alpha = 0.55 * (1 - this.dissolve);
+
+    // Rastros do avanço
+    this.echoes.forEach((e, i) => {
+      this.lags[i] += (this.dash - this.lags[i]) * Math.min(1, dt * [15, 8][i]);
+      const gap = this.lags[i] - this.dash;
+      e.visible = !fx.calm && Math.abs(gap) > 3;
+      e.x = snap(gap);
+      e.alpha = clamp(Math.abs(gap) / 45) * [0.42, 0.26][i];
+      e.tint = scene.tint;
+    });
+    if (this.halo) {
+      const { sprite, filter } = this.halo;
+      sprite.visible = this.dissolve < 0.4;
+      filter.u.uTime = time % 500 + this.offset;
+      filter.u.uSize = SCALE * 1.08;
+      filter.u.uPower = this.unit.elite ? 0.3 + Math.sin(time * 2.6 + this.offset) * 0.1 : this.rage * (0.9 + Math.sin(time * 5) * 0.1);
+    }
+
+    // Só o trecho do golpe em que a lâmina corre deixa rastro.
+    if (redraw && !this.ranged && this.attack > 0.2 && this.attack < 0.62) {
+      const dx = tx - this.figure.ox, dy = ty - this.figure.oy + this.height * 0.6;
+      this.trail.push({ a: Math.atan2(dy, dx), r: Math.hypot(dx, dy) + 4 * this.look.scale, at: time });
+    }
+    if (this.trail.length) this.sweep(time, fx.ink);
+  }
+
+  /** Fita deixada pela arma; liga as amostras por arcos em volta do ombro. */
+  private sweep(time: number, ink: Ink) {
+    const keep = 0.17;
+    this.trail = this.trail.filter((s) => time - s.at < keep);
+    const { trail, facing } = this, cx = this.x, cy = this.y - this.height * 0.6, pal = this.palette, tones = [pal[3], pal[2], pal[0]];
+    for (let l = 0; l < 3; l++) for (let i = 1; i < trail.length; i++) {
+      const p = trail[i - 1], q = trail[i];
+      let turn = q.a - p.a;
+      if (turn > Math.PI) turn -= Math.PI * 2; else if (turn < -Math.PI) turn += Math.PI * 2;
+      const steps = Math.max(1, Math.ceil(Math.abs(turn) / 0.22));
+      let last: number[] | undefined;
+      for (let k = 0; k <= steps; k++) {
+        const u = k / steps, a = p.a + turn * u, r = p.r + (q.r - p.r) * u, fresh = clamp(1 - (time - (p.at + (q.at - p.at) * u)) / keep);
+        const inner = r * (1 - 0.36 * fresh ** 1.4 * [1, 0.55, 0.16][l]), c = Math.cos(a) * facing, s = Math.sin(a);
+        const now = [cx + c * r, cy + s * r, cx + c * inner, cy + s * inner, fresh];
+        if (last) ink.quad(last[0], last[1], now[0], now[1], now[2], now[3], last[2], last[3], tones[l], fresh * [0.6, 0.85, 1.2][l]);
+        last = now;
+      }
+    }
+  }
+
+  /** Um ponto qualquer do corpo que ainda não virou cinza, com a sua cor. */
+  speck(): { x: number; y: number; color: number } | null {
+    const { data, w, h } = this.figure.pix;
+    for (let i = 0; i < 14; i++) {
+      const px = Math.floor(rand(w * 0.2, w * 0.8)), py = Math.floor(rand(h * (0.25 + this.dissolve * 0.3), h)), c = data[py * w + px];
+      if (c >>> 24) return { x: this.x + (px - this.figure.ox) * this.facing, y: this.y + py - this.figure.oy, color: ((c & 255) << 16) | (c & 0xff00) | ((c >> 16) & 255) };
+    }
+    return null;
   }
 
   destroy() {
     this.root.destroy({ children: true });
+    this.halo?.filter.destroy();
+    this.label?.destroy();
     this.texture.destroy(true);
   }
 }
+
+/** Uma só fonte para todos os textos: sem instalar, o Pixi criaria um atlas novo a cada texto. */
+const TEXT = { fontFamily: 'letras-da-cena', fontSize: 30 } as const;
+const installFont = () => BitmapFont.install({
+  name: TEXT.fontFamily, chars: [[' ', '~'], ['À', 'ÿ'], '’–—…'], padding: 8, textureStyle: { scaleMode: 'linear' },
+  style: { fontFamily: 'Georgia', fontSize: 44, fontWeight: 'bold', fill: 0xffffff, stroke: { color: 0x08060a, width: 8, join: 'round' } },
+});
 
 export class Stage {
   private readonly tex = makeTextures();
@@ -144,10 +247,10 @@ export class Stage {
   private readonly backdrop = new Container();
   private readonly foreground = new Container();
   private readonly actorsLayer = new Container({ sortableChildren: true });
-  private readonly motes = new Container();
-  private readonly sparks = new Container({ blendMode: 'add' });
-  private readonly shapes = new Graphics({ blendMode: 'add' });
-  private readonly bars = new Graphics();
+  /** Escurece o cenário nos grandes momentos; o clarão cobre tudo por um instante. */
+  private readonly shade = new Sprite({ texture: Texture.WHITE, tint: 0x04030a, alpha: 0 });
+  private readonly glare = new Sprite({ texture: Texture.WHITE, blendMode: 'add', alpha: 0 });
+  private readonly hud = new Ink();
   private readonly texts = new Container();
   private readonly fogs = [new FogFilter(1.3), new FogFilter(7.1), new FogFilter(3.7)];
   private readonly grade = new GradeFilter();
@@ -162,36 +265,51 @@ export class Stage {
   private actors: Actor[] = [];
   private ghosts: Actor[] = [];
   private battle?: Battle;
-  private particles: Particle[] = [];
-  private readonly idle: Sprite[] = [];
-  private effects: Effect[] = [];
   private floats: Floating[] = [];
-  private timers: Timer[] = [];
+  private readonly spare: BitmapText[] = [];
   /** Atraso visual do golpe em curso de cada unidade. */
   private readonly impact = new Map<number, number>();
+  /** Última reação anunciada por unidade, para não repetir o nome sem parar. */
+  private readonly announced = new Map<number, { name: string; at: number }>();
+  /** Muda a cada combate: o que ficou do anterior não mexe no atual. */
+  private epoch = 0;
+  private arrived = true;
 
   private time = 0;
   private scroll = 0;
   private march = 0;
   private zoom = 1.08;
   private shake = 0;
+  private kick = 0;
+  private push = { x: VIEW_W / 2, amount: 0 };
+  private dusk = { alpha: 0, goal: 0, left: 0 };
   private pain = 0;
   private fade = 1;
   private freeze = 0;
+  private lastFreeze = 0;
+  /** Segundos restantes de câmera lenta. */
+  private slow = 0;
   private veil = 1;
   private frame = 0;
   /** Média móvel, em ms, de quanto custaria redesenhar todos os atores num quadro. */
   private drawCost = 0;
   private pointer = { x: 0, y: 0, tx: 0, ty: 0 };
+  private readonly fx = new Effects({
+    jolt: (power, dx = 0) => { this.shake = Math.max(this.shake, power * 0.6); if (dx) this.kick = dx * 1.4; },
+    dim: (alpha, seconds) => { this.dusk.goal = Math.max(this.dusk.left > 0 ? this.dusk.goal : 0, alpha); this.dusk.left = Math.max(this.dusk.left, seconds); },
+    flash: (color, alpha) => { this.glare.tint = color; this.glare.alpha = Math.max(this.glare.alpha, alpha * (this.calm ? 0.2 : 0.75)); },
+    focus: (x, amount) => { if (!this.calm) this.push = { x, amount: Math.max(this.push.amount, amount) }; },
+  }, this.calm);
 
-  private constructor(app: Application, private readonly game: Game) {
+  private constructor(private readonly app: Application, private readonly game: Game) {
     const root = new Container({ scale: SCALE });
     const world = new Container();
-    this.camera.addChild(this.backdrop, this.actorsLayer, this.motes, this.sparks, this.shapes, this.foreground);
+    for (const s of [this.shade, this.glare]) { s.position.set(-40, -40); s.setSize(VIEW_W + 80, VIEW_H + 80); }
+    this.camera.addChild(this.backdrop, this.shade, this.fx.back, this.actorsLayer, this.fx.front, this.foreground, this.glare);
     world.addChild(this.camera);
     world.filters = [this.grade];
     world.filterArea = app.screen;
-    root.addChild(world, this.bars);
+    root.addChild(world, this.hud.mesh);
     app.stage.addChild(root, this.texts);
 
     addEventListener('pointermove', (e) => {
@@ -202,11 +320,14 @@ export class Stage {
   }
 
   static async create(host: HTMLElement, game: Game): Promise<Stage> {
+    const probe = document.createElement('canvas');
+    if (!probe.getContext('webgl2') && !probe.getContext('webgl')) throw new Error('WebGL indisponível');
     const app = new Application();
     await app.init({ width: VIEW_W * SCALE, height: VIEW_H * SCALE, preference: 'webgl', background: 0x050407, antialias: false });
     app.canvas.setAttribute('role', 'img');
     app.canvas.setAttribute('aria-label', 'Cena do combate');
     host.prepend(app.canvas);
+    installFont();
     return new Stage(app, game);
   }
 
@@ -317,29 +438,26 @@ export class Stage {
     this.camera.position.set(VIEW_W / 2 + snap(rand(-quake, quake)), GROUND_Y + 1 + snap(rand(-quake, quake) * 0.6));
   }
 
+  /** Empurrões da ação somados à câmera do cenário. */
+  private leanCamera(dt: number) {
+    const { camera, push } = this;
+    push.amount *= Math.max(0, 1 - dt * 1.9);
+    this.kick *= Math.max(0, 1 - dt * 11);
+    if (this.calm) return;
+    const k = push.amount;
+    camera.scale.set(this.zoom * (1 + k));
+    camera.x += snap(-(push.x - VIEW_W / 2) * k * 1.1 + this.kick);
+  }
+
   private toScreen(x: number, y: number): [number, number] {
-    const { camera } = this;
-    return [(camera.x + (x - VIEW_W / 2) * this.zoom) * SCALE, (camera.y + (y - GROUND_Y) * this.zoom) * SCALE];
+    const { camera } = this, k = camera.scale.x;
+    return [(camera.x + (x - VIEW_W / 2) * k) * SCALE, (camera.y + (y - GROUND_Y) * k) * SCALE];
   }
 
-  // ---------- Partículas ----------
+  // ---------- Partículas do ambiente ----------
 
-  private spawn(p: Partial<Particle> & { x: number; y: number }, color: number, bright = true) {
-    if (this.particles.length > 900) return;
-    const sprite = this.idle.pop() ?? new Sprite({ texture: Texture.WHITE, anchor: 0.5 });
-    sprite.tint = color;
-    sprite.alpha = 1;
-    (bright ? this.sparks : this.motes).addChild(sprite);
-    const life = p.life ?? 0.6;
-    this.particles.push({ vx: 0, vy: 0, gravity: 0, size: 1, depth: -1, wobble: 0, ...p, sprite, life, max: life });
-  }
-
-  private burst(x: number, y: number, count: number, colors: number[], speed: number, opt: Partial<Particle> = {}, bright = true) {
-    for (let i = 0; i < count; i++) {
-      const a = rand(0, Math.PI * 2), v = rand(0.25, 1) * speed;
-      this.spawn({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v * 0.8, gravity: 120, life: rand(0.25, 0.7), size: pick([1, 1, 2]), ...opt }, pick(colors), bright);
-    }
-  }
+  private get particles() { return this.fx.particles; }
+  private spawn(p: Partial<Particle> & { x: number; y: number }, color: number, bright = true) { this.fx.spawn(p, color, bright); }
 
   private ambient(anywhere = false) {
     const depth = pick([0.4, 0.8, 1.4, 2]);
@@ -361,123 +479,74 @@ export class Stage {
     }
   }
 
-  private moveParticles(dt: number, moved: number) {
-    if (Math.random() < dt * 14) this.ambient();
-    this.particles = this.particles.filter((p) => {
-      p.life -= dt;
-      if (p.life <= 0) {
-        p.sprite.removeFromParent();
-        this.idle.push(p.sprite);
-        return false;
+  // ---------- Textos ----------
+
+  /** Em telas estreitas o quadro encolhe, então as letras crescem. */
+  private get type() { return innerWidth < 680 ? 1.55 : 1; }
+
+  /** Escreve na cena. Com a mesma `key` e `amount`, golpes seguidos somam num só número. */
+  private say(text: string, x: number, y: number, color: number, size: number, opt: { key?: string; amount?: number; rise?: number; life?: number; merge?: number } = {}) {
+    const { key = '', amount = 0, rise = 24, life = 0.95, merge = 0 } = opt;
+    const old = key ? this.floats.find((f) => f.key === key && (!merge || f.age < merge)) : undefined;
+    if (old && merge) {
+      old.amount += amount;
+      old.text.text = text.replace(compact(amount), compact(old.amount));
+      old.age = 0.03;
+      old.life = Math.max(old.life, life * 0.85);
+      return;
+    }
+    if (old) old.life = 0;
+    if (this.floats.length > 26) return;
+    const t = this.spare.pop() ?? new BitmapText({ text: '', anchor: 0.5, style: TEXT });
+    const real = size * this.type;
+    t.text = text;
+    t.style.fontSize = real;
+    t.scale.set(1);
+    t.tint = color;
+    t.alpha = 1;
+    this.texts.addChild(t);
+    const k = SCALE * this.zoom, w = t.width / k + 3, h = (real * 0.92) / k, edge = this.type > 1 ? 46 : 26;
+    x = Math.max(edge + w / 2, Math.min(VIEW_W - edge - w / 2, x));
+    const now: Floating = { text: t, key, amount, x, y: Math.max(14, y), vy: -rise, life, max: life, age: 0, w, h, push: 0 };
+    this.floats.push(now);
+  }
+
+  /** Textos nunca se cobrem: os mais antigos sobem para dar lugar aos novos. */
+  private settle() {
+    const placed: Floating[] = [], top = (f: Floating) => f.y - f.push;
+    for (let i = this.floats.length - 1; i >= 0; i--) {
+      const f = this.floats[i];
+      for (let tries = 0; tries < 5; tries++) {
+        const p = placed.find((o) => Math.abs(f.x - o.x) < (f.w + o.w) / 2 && Math.abs(top(f) - top(o)) < (f.h + o.h) / 2 - 0.1);
+        if (!p) break;
+        f.push += top(f) - top(p) + (f.h + p.h) / 2;
       }
-      p.vy += p.gravity * dt;
-      p.x += (p.vx + Math.sin(this.time * 2 + p.max * 40) * p.wobble) * dt - moved * Math.abs(p.depth);
-      p.y += p.vy * dt;
-      if (p.depth >= 0 && p.x < -20) p.x += VIEW_W + 60;
-      p.sprite.position.set(snap(p.x), snap(p.y));
-      p.sprite.setSize(p.size, p.size);
-      p.sprite.alpha = Math.min(1, (p.life / p.max) * 2.5, (p.max - p.life) * (p.depth >= 0 ? 1 : 30) + 0.1);
+      placed.push(f);
+    }
+  }
+
+  private moveTexts(dt: number) {
+    this.settle();
+    this.floats = this.floats.filter((f) => {
+      f.life -= dt;
+      f.age += dt;
+      if (f.life <= 0) { f.text.removeFromParent(); this.spare.push(f.text); return false; }
+      const up = Math.min(f.push, dt * 260);
+      f.push -= up;
+      f.y = Math.max(9, f.y + f.vy * dt - up);
+      f.vy *= Math.max(0, 1 - dt * 3);
+      const [sx, sy] = this.toScreen(f.x, f.y), edge = f.text.width / 2 + (this.type > 1 ? 76 : 10);
+      f.text.position.set(Math.round(Math.max(edge, Math.min(VIEW_W * SCALE - edge, sx))), Math.round(sy));
+      f.text.scale.set(f.age < 0.08 ? 0.7 + f.age * 8 : Math.max(1, 1.34 - (f.age - 0.08) * 4));
+      f.text.alpha = Math.min(1, f.life * 4);
       return true;
     });
   }
 
-  // ---------- Efeitos ----------
-
-  private later(delay: number, run: () => void) { this.timers.push({ at: this.time + delay, run }); }
-  private effect(duration: number, draw: Effect['draw']) { this.effects.push({ time: 0, duration, draw }); }
-
-  private slash(x: number, y: number, size: number, dir: number, color: number) {
-    const tilt = rand(-0.5, 0.3);
-    this.effect(0.24, (g, p) => {
-      const from = -1.9 + p * 1.1, to = -1.9 + smooth(p * 2.2) * 3.4;
-      const points: number[] = [];
-      for (let i = 0; i <= 12; i++) { const a = from + ((to - from) * i) / 12 + tilt; points.push(x + Math.cos(a) * size * dir, y + Math.sin(a) * size * 0.85); }
-      for (let i = 12; i >= 0; i--) {
-        const u = i / 12, a = from + (to - from) * u + tilt, r = size * (1 - Math.sin(u * Math.PI) * 0.34 * (1 - p));
-        points.push(x + Math.cos(a) * r * dir, y + Math.sin(a) * r * 0.85);
-      }
-      g.poly(points.map(snap)).fill({ color, alpha: 1 - p * p });
-    });
-  }
-
-  private ring(x: number, y: number, r0: number, r1: number, color: number, duration = 0.45, flat = 0.35) {
-    this.effect(duration, (g, p) => {
-      const r = r0 + (r1 - r0) * smooth(p);
-      g.ellipse(x, y, r, r * flat).stroke({ color, width: 2.5 * (1 - p) + 0.4, alpha: 1 - p });
-    });
-  }
-
-  private projectile(from: [number, number], to: [number, number], duration: number, colors: number[], arrow: boolean) {
-    const arc = arrow ? 5 : 12;
-    this.effect(duration, (g, p) => {
-      const at = (u: number) => [from[0] + (to[0] - from[0]) * u, from[1] + (to[1] - from[1]) * u - Math.sin(u * Math.PI) * arc];
-      const [x, y] = at(p), [bx, by] = at(Math.max(0, p - (arrow ? 0.14 : 0.1)));
-      g.moveTo(bx, by).lineTo(x, y).stroke({ color: colors[1] ?? colors[0], width: arrow ? 1.4 : 3 });
-      g.rect(snap(x) - 1.5, snap(y) - 1.5, 3, 3).fill(colors[0]);
-      if (!arrow && Math.random() < 0.8) this.spawn({ x, y, vx: rand(-15, 15), vy: rand(-15, 15), life: 0.35, size: pick([1, 2]) }, pick(colors));
-    });
-  }
-
-  private skillFx(fx: SkillFx, caster: Actor, targets: Actor[], impact: number) {
-    const colors = FX_COLOR[fx];
-    const boss = caster.unit.boss;
-    // Reúne energia na arma antes de soltar.
-    for (let i = 0; i < 16; i++) {
-      const [tx, ty] = caster.tip, a = rand(0, 6.3), r = rand(14, 30) * Math.sqrt(caster.look.scale);
-      this.spawn({ x: tx + Math.cos(a) * r, y: ty + Math.sin(a) * r, vx: -Math.cos(a) * r * 3, vy: -Math.sin(a) * r * 3, life: 0.32, size: pick([1, 2]) }, pick(colors));
-    }
-    this.ring(caster.x, caster.y, 4, 26 * caster.look.scale, colors[1], 0.5);
-    for (const t of targets) {
-      if (fx === 'arrow') for (let i = 0; i < 3; i++) this.later(impact - 0.2 + i * 0.05, () => this.projectile(caster.tip, [t.x + rand(-6, 6), t.y - t.height * rand(0.4, 0.7)], 0.18, colors, true));
-      this.later(impact, () => {
-        const { x } = t, y = t.y - t.height * 0.5, s = Math.sqrt(t.look.scale);
-        switch (fx) {
-          case 'fire':
-            this.effect(0.5, (g, p) => { for (let i = 0; i < 4; i++) { const w = (11 - i * 2.6) * (1 - p) * s; g.rect(snap(x - w), t.y - 95 * (1 - p * 0.3), w * 2, 95 * (1 - p * 0.3)).fill({ color: colors[3 - i], alpha: (1 - p) * 0.55 }); } });
-            for (let i = 0; i < 26; i++) this.spawn({ x: x + rand(-10, 10) * s, y: t.y - rand(0, 14), vx: rand(-22, 22), vy: rand(-130, -30), gravity: -20, life: rand(0.3, 0.9), size: pick([1, 2, 3]) }, pick(colors));
-            this.shake = Math.max(this.shake, boss ? 4 : 2.4);
-            break;
-          case 'holy':
-            this.effect(0.7, (g, p) => { const w = 10 * s * (1 - p); g.rect(snap(x - w), 0, w * 2, t.y).fill({ color: colors[2], alpha: (1 - p) * 0.3 }); g.rect(snap(x - w * 0.4), 0, w * 0.8, t.y).fill({ color: colors[1], alpha: (1 - p) * 0.4 }); });
-            for (let i = 0; i < 16; i++) this.spawn({ x: x + rand(-11, 11) * s, y: t.y - rand(0, 24), vy: rand(-42, -14), life: rand(0.5, 1.2), size: pick([1, 1, 2]), wobble: 8 }, pick(colors));
-            break;
-          case 'dark':
-            this.ring(x, y, 34 * s, 2, colors[1], 0.35, 1);
-            this.later(0.16, () => { this.ring(x, y, 2, 30 * s, colors[0], 0.35, 1); this.burst(x, y, 20, colors, 110, { gravity: 0 }); });
-            this.shake = Math.max(this.shake, 2);
-            break;
-          case 'poison':
-            for (let i = 0; i < 24; i++) this.spawn({ x: x + rand(-18, 18) * s, y: t.y - rand(0, t.height), vx: rand(-9, 9), vy: rand(-16, -3), life: rand(0.7, 1.6), size: pick([2, 3, 4]), wobble: 10 }, pick(colors), Math.random() < 0.4);
-            break;
-          case 'bone':
-            for (let i = 0; i < 5; i++) { const bx = x + (i - 2) * 6 * s, h = rand(16, 30) * s; this.effect(0.6, (g, p) => { const v = h * Math.sin(Math.min(1, p * 1.5) * Math.PI * 0.66); g.poly([bx - 2, t.y + 1, bx + 2, t.y + 1, bx + (i - 2) * 1.6, t.y - v]).fill({ color: colors[i % 2], alpha: 0.9 * (1 - p * p) }); }); }
-            this.burst(x, t.y - 3, 10, colors, 70, {}, false);
-            break;
-          case 'blood':
-            this.slash(x, y, 25 * s, caster.facing, colors[1]);
-            this.burst(x, y, 22, colors, 120, { gravity: 260 }, false);
-            break;
-          case 'blade':
-            this.slash(x, y, 29 * s, caster.facing, colors[0]);
-            this.later(0.08, () => this.slash(x, y, 24 * s, -caster.facing, colors[1]));
-            this.burst(x, y, 12, colors, 140);
-            this.shake = Math.max(this.shake, 2.5);
-            break;
-        }
-      });
-    }
-  }
-
-  private say(text: string, x: number, y: number, color: number, size: number, rise = 26) {
-    if (this.floats.length > 40) return;
-    // Empilha em vez de sobrepor os textos que acabaram de surgir.
-    for (let i = 0; i < 4 && this.floats.some((f) => f.max - f.life < 0.4 && Math.abs(f.x - x) < 24 && Math.abs(f.y - y) < 9); i++) y -= 9;
-    if (innerWidth < 680) size *= 1.35;
-    const t = new BitmapText({ text, anchor: 0.5, style: { fontFamily: 'Georgia', fontSize: size, fontWeight: 'bold', fill: 0xffffff, stroke: { color: 0x08060a, width: 5 } } });
-    t.tint = color;
-    this.texts.addChild(t);
-    const life = size > 37 ? 1.1 : 0.85;
-    this.floats.push({ text: t, x: x + rand(-5, 5), y, vx: rand(-7, 7), vy: -rise, life, max: life });
+  /** Altura livre acima da cabeça, da barra, dos ícones e do nome. */
+  private above(a: Actor) {
+    if (a.unit.boss) return a.y - a.height * 0.74;
+    return a.y - a.height - 16 - (a.unit.statuses.length ? 8 : 0) - (a.label ? 6 * this.type : 0);
   }
 
   // ---------- Eventos da simulação ----------
@@ -487,49 +556,151 @@ export class Stage {
   handle(events: GameEvent[]) {
     this.sync();
     for (const e of events) {
-      if (e.type === 'attack') {
-        const actor = this.find(e.uid), target = this.find(e.target);
-        if (!actor || !target) continue;
-        actor.attack = 0;
-        actor.cast = -1;
-        const reach = (actor.look.kind === 'beast' ? 30 : 40) * actor.look.scale;
-        actor.dashTo = (target.homeX - actor.homeX) - reach * actor.facing;
-        if (actor.dashTo * actor.facing < 0) actor.dashTo = 0;
-        const delay = actor.ranged ? 0.46 : 0.28;
-        this.impact.set(e.uid, delay);
-        if (actor.ranged) this.later(0.28, () => this.projectile(actor.tip, [target.x, target.y - target.height * 0.55], 0.18, [0xffffff, actor.look.flare ?? actor.look.glow], actor.look.weapon === 'bow'));
-        else this.later(delay - 0.05, () => this.slash(target.x - 3 * actor.facing, target.y - target.height * 0.5, 24 * Math.sqrt(actor.look.scale), actor.facing, actor.look.flare ?? 0xe8e4dc));
-      } else if (e.type === 'skill') {
-        const caster = this.find(e.uid);
-        if (!caster) continue;
-        caster.cast = 0;
-        caster.attack = -1;
-        this.impact.set(e.uid, 0.42);
-        this.skillFx(e.skill.fx, caster, this.actors.filter((a) => e.targets.includes(a.unit.uid)), 0.42);
-        this.say(e.skill.name, caster.x, caster.y - caster.height - 12, FX_COLOR[e.skill.fx][1], caster.unit.boss ? 38 : 25, 10);
-      } else if (e.type === 'damage') {
-        const target = this.find(e.uid);
-        if (!target) continue;
-        target.pending++;
-        this.later(e.dot ? 0 : (this.impact.get(e.from) ?? 0.2) + rand(0, 0.06), () => {
-          target.pending--;
-          const y = target.y - target.height;
-          if (e.dot) { this.say(compact(e.amount), target.x, y, STATUS[e.dot].color, 24); return; }
-          target.hit = 1;
-          const hero = target.unit.side === 'hero';
-          this.say(e.crit ? `${compact(e.amount)}!` : compact(e.amount), target.x, y, hero ? 0xff7468 : e.crit ? 0xffd66a : 0xf2ece0, e.crit ? 44 : 30);
-          this.burst(target.x, target.y - target.height * 0.5, e.crit ? 14 : 6, hero ? FX_COLOR.blood : [0xfff0c0, 0xffb060, 0xffffff], 100);
-          if (e.crit) { this.freeze = 0.05; this.shake = Math.max(this.shake, 2.2); }
-          if (hero) this.pain = Math.min(0.7, this.pain + (e.amount / target.unit.maxHp) * 1.5);
-        });
-      } else if (e.type === 'loot') {
+      if (e.type === 'attack') this.onAttack(e.uid, e.target);
+      else if (e.type === 'skill') this.onSkill(e);
+      else if (e.type === 'damage') this.onDamage(e);
+      else if (e.type === 'wrath') this.onWrath(e.uid);
+      else if (e.type === 'revive') this.onRevive(e.uid);
+      else if (e.type === 'loot') {
         if (!e.salvaged) this.loot(e.item);
       } else if (e.type === 'heal') {
         const target = this.find(e.uid);
         // Curas miúdas (roubo de vida) não viram número, para não poluir.
-        if (target && e.amount > target.unit.maxHp * 0.03) this.later(0.35, () => this.say(`+${compact(e.amount)}`, target.x, target.y - target.height + 4, 0x9fe8a8, 26));
+        if (target && e.amount > target.unit.maxHp * 0.05) this.fx.later(0.35, () => this.say(`+${compact(e.amount)}`, target.x, this.above(target), 0x9fe8a8, 23, { key: `heal${e.uid}`, amount: e.amount, merge: 0.4, rise: 16 }));
       }
     }
+  }
+
+  private onAttack(uid: number, targetId: number) {
+    const actor = this.find(uid), target = this.find(targetId), { fx } = this;
+    if (!actor || !target) return;
+    actor.attack = 0;
+    actor.cast = -1;
+    const reach = (actor.look.kind === 'beast' ? 30 : 40) * actor.look.scale, dir = actor.facing;
+    actor.dashTo = (target.homeX - actor.homeX) - reach * dir;
+    if (actor.dashTo * dir < 0) actor.dashTo = 0;
+    const delay = actor.ranged ? 0.46 : 0.28;
+    this.impact.set(uid, delay);
+    const at = (): [number, number] => [target.x, target.y - target.height * 0.55];
+    if (actor.ranged) {
+      const { weapon, glow, flare } = actor.look, color = flare ?? glow;
+      const kind: SkillFx = weapon === 'flame' ? 'fire' : weapon === 'censer' ? 'holy' : weapon === 'bow' ? 'arrow' : ((color >> 8) & 255) > (color & 255) ? 'poison' : 'dark';
+      const pal = flare !== undefined ? paletteOf(flare) : kind === 'fire' || kind === 'arrow' ? FX[kind] : paletteOf(glow);
+      fx.later(0.28, () => { if (kind === 'arrow') fx.shoot(actor.tip, at(), 0.18, pal, false); else fx.orb(kind, actor.tip, at(), 0.18, pal, 3.6 * actor.size); });
+      fx.later(delay, () => fx.hit(kind === 'arrow' ? 'pierce' : 'magic', ...at(), dir, pal, target.size));
+    } else fx.later(delay, () => {
+      fx.hit(actor.blow, ...at(), dir, actor.palette, Math.max(actor.size, target.size * 0.9));
+      if (target.look.armor === 'flesh' || target.look.kind === 'beast' || target.unit.hero) fx.bleed(...at(), target.y, dir, 5);
+      if (actor.unit.boss) this.shake = Math.max(this.shake, 2.4);
+    });
+  }
+
+  private onSkill(e: Extract<GameEvent, { type: 'skill' }>) {
+    const caster = this.find(e.uid), { fx } = this, { skill } = e;
+    if (!caster) return;
+    const kind = skill.fx, pal = FX[kind], dir = caster.facing;
+    const targets = this.actors.filter((a) => e.targets.includes(a.unit.uid));
+    const foes = targets.filter((a) => a.unit.side !== caster.unit.side);
+    const wrath = e.proc && caster.unit.boss && (skill as Trigger).on === 'half';
+    // Reações únicas da luta (dogmas, fúrias) merecem o efeito cheio, mas sem gesto.
+    const grand = e.proc && !!(skill as Trigger).once;
+    const ultimate = !e.proc && skill.cooldown >= ULTIMATE;
+    const level = ultimate ? 2 : !e.proc || grand ? 1 : 0;
+
+    let delay = 0.42;
+    if (e.proc) delay = wrath ? 0.34 : (caster.attack >= 0 && caster.attack < 0.4 ? Math.max(0, (this.impact.get(e.uid) ?? 0) - caster.attack * ATTACK_TIME) : 0) + 0.15;
+    else {
+      caster.cast = 0;
+      caster.attack = -1;
+      fx.gather(caster, kind, ultimate);
+    }
+    this.impact.set(e.uid, delay);
+    if (e.proc) fx.reaction(caster, pal);
+    if (ultimate) fx.ultimate(kind, caster, foes, delay);
+
+    foes.forEach((t, i) => {
+      const at = (): [number, number] => [t.x, t.y - t.height * 0.5];
+      if (!ultimate && !wrath) {
+        // Algo sempre liga quem conjura a quem sofre.
+        const flight = e.proc ? 0.14 : 0.2, go = delay - flight;
+        if (kind === 'arrow') for (let k = 0; k < (foes.length > 1 && !e.proc ? 3 : 1); k++) fx.later(go + k * 0.04, () => fx.shoot(caster.tip, [t.x + (k ? rand(-9, 9) : 0), t.y - t.height * (0.5 + (k ? rand(-0.2, 0.2) : 0))], flight, pal, foes.length === 1 && !e.proc, foes.length > 1 ? 16 + k * 8 : 4));
+        else if (kind === 'fire' || kind === 'dark' || kind === 'poison') fx.later(go, () => fx.orb(kind, caster.tip, at(), flight, pal, e.proc ? 2.6 : 5));
+        else if ((kind === 'blade' || kind === 'blood') && !e.proc) fx.later(go + 0.08, () => {
+          const [x0, y0] = [caster.x + dir * 12, caster.y - caster.height * 0.5], [x1, y1] = at();
+          fx.act(0.2, (p) => fx.lit.line(x0 + (x1 - x0) * smooth(p * 1.3) * 0.8, y0, x0 + (x1 - x0) * smooth(p * 3), y1, 0.3, pal[1], 1 - p, 7 * (1 - p)));
+        });
+      }
+      fx.later(delay + (wrath ? 0 : i * 0.03), () => fx.strike(kind, t, dir, wrath || (ultimate && !['fire', 'holy', 'dark'].includes(kind)) ? 0 : level, foes.length));
+    });
+
+    const has = (what: string) => skill.effects.some((x) => x.do === what && (!('to' in x) || ['self', 'allies', 'hurt'].includes(x.to)));
+    const gifts = { shield: has('shield'), heal: has('heal') || has('cleanse'), buff: has('status') || has('rush') };
+    if ((gifts.shield || gifts.heal || gifts.buff) && !wrath) for (const t of targets) {
+      if (t.unit.side === caster.unit.side && !t.downed) fx.later(delay, () => fx.bless(kind, t, gifts, level));
+    }
+
+    if (wrath) { this.say(skill.name, caster.x, caster.y - caster.height - 16, mixLight(caster.look.glow), 50, { key: 'wrath', rise: 6, life: 2 }); return; }
+    if (e.proc && !grand) {
+      const last = this.announced.get(e.uid);
+      const crowd = this.floats.filter((f) => f.key.startsWith('proc')).length;
+      if (crowd >= 3 || (last && this.time - last.at < (last.name === skill.name ? 6 : 1.6))) return;
+      this.announced.set(e.uid, { name: skill.name, at: this.time });
+      this.say(skill.name, caster.x, this.above(caster), pal[2] === FX.dark[2] ? pal[1] : pal[2], 18, { key: `proc${e.uid}`, rise: 8, life: 0.9 });
+      return;
+    }
+    this.say(skill.name, caster.x, caster.unit.boss ? caster.y - caster.height - 10 : this.above(caster) - 7, pal[1], ultimate ? 34 : caster.unit.boss ? 32 : 24, { key: `skill${e.uid}`, rise: 7, life: ultimate ? 1.6 : 1.15 });
+  }
+
+  private onDamage(e: Extract<GameEvent, { type: 'damage' }>) {
+    const target = this.find(e.uid), { fx, epoch } = this;
+    if (!target) return;
+    target.pending++;
+    fx.later(e.dot ? 0 : (this.impact.get(e.from) ?? 0.2) + rand(0, 0.05), () => {
+      if (epoch === this.epoch) target.pending--;
+      const { unit } = target, hero = unit.side === 'hero', wide = unit.boss ? 24 : 5;
+      target.bar = unit.hp / unit.maxHp;
+      const x = target.x + rand(-wide, wide), y = this.above(target), n = compact(e.amount);
+      if (e.dot) { this.say(n, x + (hero ? -7 : 7), y + 4, STATUS[e.dot].color, 21, { key: `${e.dot}${e.uid}`, amount: e.amount, merge: 0.6, rise: 14, life: 0.7 }); return; }
+      target.hit = 1;
+      if (e.crit) this.say(`${n}!`, x, y - 2, 0xffd66a, 42, { key: `crit${e.uid}`, amount: e.amount, merge: 0.22, life: 1.15 });
+      else this.say(n, x, y, hero ? 0xff7468 : 0xf2ece0, 29, { key: `hit${e.uid}`, amount: e.amount, merge: 0.22 });
+      if (e.crit) {
+        const from = this.find(e.from);
+        fx.hit(from && !from.ranged ? from.blow : 'pierce', target.x, target.y - target.height * 0.52, -target.facing, FX.holy, target.size, true);
+        this.stop(0.05);
+        this.shake = Math.max(this.shake, 1.6);
+        this.kick = -target.facing * 2;
+      }
+      if (hero) this.pain = Math.min(0.7, this.pain + (e.amount / unit.maxHp) * 1.5);
+    });
+  }
+
+  /** Congela a cena por um instante, sem deixar que golpes seguidos a travem. */
+  private stop(seconds: number) {
+    if (this.calm || this.time - this.lastFreeze < 0.45) return;
+    this.lastFreeze = this.time;
+    this.freeze = seconds;
+  }
+
+  private onWrath(uid: number) {
+    const boss = this.find(uid);
+    if (!boss) return;
+    boss.enrage();
+    boss.attack = -1;
+    boss.cast = 0;
+    if (!this.calm) this.slow = 0.6;
+    this.fx.wrath(boss, paletteOf(boss.look.glow));
+  }
+
+  private onRevive(uid: number) {
+    const actor = this.find(uid);
+    if (!actor) return;
+    // Cai, as cinzas se juntam e só então se levanta.
+    const delay = 0.95;
+    actor.downed = this.time + delay;
+    actor.fallen = true;
+    this.fx.later(0.3, () => this.fx.revive('holy', actor, delay - 0.3));
+    this.fx.later(delay, () => { actor.fallen = false; actor.downed = 0; actor.bar = actor.unit.hp / actor.unit.maxHp; });
   }
 
   /** Alinha os atores ao combate atual. */
@@ -539,7 +710,10 @@ export class Stage {
     const first = !this.battle;
     this.battle = battle;
     this.march = 0;
+    this.epoch++;
+    this.arrived = false;
     this.impact.clear();
+    this.announced.clear();
 
     const { zone, cycle } = zoneOf(save.stage);
     if (`${zone.scenery}${cycle}` !== this.sceneId) {
@@ -559,20 +733,23 @@ export class Stage {
         actor.unit = unit;
         actor.dash += actor.homeX - x; // desliza até a nova posição
       } else {
-        actor = new Actor(unit, look, key, this.tex);
+        actor = new Actor(unit, look, key, this.tex, this.fx.halo);
         if (unit.side === 'hero' && !first) actor.dissolve = 1;
         this.actorsLayer.addChild(actor.root);
+        if (actor.label) this.texts.addChild(actor.label);
       }
       actor.pending = 0;
+      actor.downed = 0;
+      actor.fallen = false;
       actor.homeX = x;
       actor.y = GROUND_Y + dy;
-      actor.shownHp = 1;
+      actor.shownHp = actor.bar = 1;
       this.actors.push(actor);
     };
     battle.heroes.forEach((u, i) => enter(u, heroLook(save, u.hero!), u.sprite, HERO_SLOTS[i]));
     this.restyle();
-    battle.enemies.forEach((u, i) => enter(u, lookFor(u.sprite), `e${u.uid}`, u.boss ? BOSS_SLOT : ENEMY_SLOTS[i]));
-    for (const a of previous) { a.pending = 0; this.ghosts.push(a); }
+    battle.enemies.forEach((u, i) => enter(u, lookOf(u), `e${u.uid}`, u.boss ? BOSS_SLOT : ENEMY_SLOTS[i]));
+    for (const a of previous) { a.pending = 0; if (a.label) a.label.visible = false; this.ghosts.push(a); }
   }
 
   /** Reflete talentos e equipamentos recém-trocados nos heróis em cena. */
@@ -590,17 +767,10 @@ export class Stage {
     const from = this.actors.filter((a) => a.unit.side === 'enemy');
     const actor = from[Math.floor(Math.random() * from.length)];
     if (!actor) return;
-    const { x, y } = actor, color = itemColor(item), wide = 2 + item.rarity * 1.5;
-    this.later(0.35, () => {
-      this.effect(1.3 + item.rarity * 0.25, (g, p) => {
-        const w = wide * (1 - p) * (1 + Math.sin(p * 40) * 0.12), a = Math.min(1, p * 8) * (1 - p);
-        const h = 60 + item.rarity * 40;
-        for (let i = 0; i < 6; i++) g.rect(x - w, y - (h * (i + 1)) / 6, w * 2, h / 6).fill({ color, alpha: a * 0.7 * (1 - i / 6) });
-        g.rect(x - w * 0.35, y - h * 0.8, w * 0.7, h * 0.8).fill({ color: 0xffffff, alpha: a * 0.5 });
-      });
-      this.ring(x, y, 3, 16 + item.rarity * 7, color, 0.7);
-      this.burst(x, y - 6, 6 + item.rarity * 8, [color, 0xffffff], 70, { gravity: -30, life: 1 });
-      this.say(itemName(item), x, y - 46, color, 26 + item.rarity * 2, 14);
+    const { x, y } = actor, color = itemColor(item);
+    this.fx.later(0.35, () => {
+      this.fx.loot(x, y, color, item.rarity);
+      this.say(itemName(item), x, y - 50, color, 25 + item.rarity * 2, { key: 'loot', rise: 12, life: 1.5 });
     });
   }
 
@@ -609,13 +779,10 @@ export class Stage {
   private update(real: number) {
     this.sync();
     if (this.freeze > 0) { this.freeze -= real; return; }
-    const dt = real;
+    let dt = real;
+    if (this.slow > 0) { this.slow -= real; dt *= 0.32; }
     this.time += dt;
-    const battle = this.battle!;
-
-    const due = this.timers.filter((t) => t.at <= this.time);
-    this.timers = this.timers.filter((t) => t.at > this.time);
-    for (const t of due) t.run();
+    const battle = this.battle!, { fx } = this;
 
     // Marcha: o mundo anda e os inimigos chegam junto com o chão.
     const total = BALANCE.marchSeconds * 0.94;
@@ -629,67 +796,60 @@ export class Stage {
     this.veil += ((ahead > 25 ? 1 : 0) - this.veil) * Math.min(1, dt * 4);
 
     this.moveScene(dt, moved);
-    this.moveParticles(dt, moved);
+    this.leanCamera(real);
+    if (Math.random() < dt * 14) this.ambient();
+    fx.update(dt, moved);
 
     const started = performance.now();
     this.frame++;
     // Em aparelhos lentos, os atores se revezam: a pose muda menos vezes, o movimento segue liso.
     const every = this.drawCost > 14 ? 3 : this.drawCost > 7 ? 2 : 1;
+    let rage = 0;
     for (const [i, a] of this.actors.entries()) {
-      const slot = a.homeX;
-      a.walk = a.unit.side === 'hero' ? pace : 0;
-      const dead = a.unit.hp <= 0 && a.pending <= 0;
-      const was = a.dissolve;
-      a.dissolve = clamp(a.dissolve + dt * (dead ? 1.3 : -2));
-      if (dead && was < 1) this.burst(a.x + rand(-9, 9) * a.look.scale, a.y - rand(0, a.height), a.unit.boss ? 5 : 2, [a.look.glow, 0xffffff, 0x9a8a80], 26, { gravity: -46, life: rand(0.5, 1.3) });
-      if (a.unit.side === 'enemy') a.homeX = slot + ahead;
-      a.update(dt, this.time, this.scene, (this.frame + i) % every === 0);
+      const { unit } = a, slot = a.homeX;
+      a.walk = unit.side === 'hero' ? pace : 0;
+      const dead = (unit.hp <= 0 || this.time < a.downed) && a.pending <= 0;
+      if (dead && !a.fallen) this.fall(a);
+      else if (!dead && !a.downed) a.fallen = false;
+      a.dissolve = clamp(a.dissolve + dt * (dead ? (unit.boss ? 0.95 : a.downed ? 2.6 : 1.3) : -2));
+      if (dead) this.shed(a, dt);
+      if (unit.side === 'enemy') a.homeX = slot + ahead;
+      a.update(dt, this.time, this.scene, (this.frame + i) % every === 0, fx);
       a.homeX = slot;
-      a.shownHp += (a.unit.hp / a.unit.maxHp - a.shownHp) * Math.min(1, dt * 6);
+      if (a.pending <= 0) a.bar = unit.hp / unit.maxHp;
+      a.shownHp = Math.max(a.bar, a.shownHp + (a.bar - a.shownHp) * Math.min(1, dt * 4));
       a.root.visible = a.dissolve < 1;
+      if (!dead) { this.adorn(a, dt, pace); rage = Math.max(rage, a.rage); }
     }
     this.drawCost += ((performance.now() - started) * every - this.drawCost) * 0.05;
     this.ghosts = this.ghosts.filter((a) => {
       a.homeX -= moved;
-      a.dissolve = clamp(a.dissolve + dt * 1.6);
-      a.update(dt, this.time, this.scene);
+      a.dissolve = clamp(a.dissolve + dt * (a.unit.boss ? 1.1 : 1.6));
+      a.update(dt, this.time, this.scene, true, fx);
+      this.shed(a, dt);
       if (a.dissolve < 1) return true;
       a.destroy();
       return false;
     });
 
-    this.shapes.clear();
-    for (const a of this.actors) {
-      const { relic, runes, flare } = a.look;
-      if (a.unit.hp <= 0) continue;
-      if (relic?.ring) {
-        // Selo lendário no chão, girando
-        const r = 19, spin = this.time * 0.7;
-        this.shapes.ellipse(a.x, a.y, r, r * 0.3).stroke({ color: relic.color, width: 0.7, alpha: 0.7 });
-        for (let i = 0; i < 6; i++) { const v = spin + (i * Math.PI) / 3; this.shapes.rect(snap(a.x + Math.cos(v) * r) - 1, snap(a.y + Math.sin(v) * r * 0.3) - 0.5, 2, 1).fill({ color: relic.color, alpha: 0.95 }); }
-      }
-      if (runes && flare !== undefined && Math.random() < dt * 9) { const [x, y] = a.tip; this.spawn({ x: x + rand(-5, 5), y: y + rand(-5, 5), vy: rand(-22, -8), life: rand(0.4, 0.9), wobble: 8 }, flare); }
-    }
-    this.effects = this.effects.filter((e) => {
-      e.time += dt;
-      if (e.time >= e.duration) return false;
-      e.draw(this.shapes, e.time / e.duration);
-      return true;
-    });
+    // A chegada do chefe faz o chão tremer.
+    const boss = this.actors.find((a) => a.unit.boss);
+    if (!this.arrived && ahead < 4) {
+      this.arrived = true;
+      if (boss) fx.arrive(boss, paletteOf(boss.look.glow));
+    } else if (boss && !this.arrived && Math.floor(this.march / 0.42) !== Math.floor((this.march - dt) / 0.42)) this.shake = Math.max(this.shake, 1.6);
 
+    fx.flush(this.app.renderer);
     this.drawBars(ahead < 60);
-    this.floats = this.floats.filter((f) => {
-      f.life -= dt;
-      if (f.life <= 0) { f.text.destroy(); return false; }
-      f.x += f.vx * dt;
-      f.y += f.vy * dt;
-      f.vy *= 1 - dt * 2.2;
-      f.text.position.set(...this.toScreen(f.x, f.y));
-      const age = f.max - f.life;
-      f.text.scale.set(age < 0.09 ? 0.6 + age * 9 : Math.max(1, 1.41 - (age - 0.09) * 4));
-      f.text.alpha = Math.min(1, f.life * 4);
-      return true;
-    });
+    this.moveTexts(dt);
+
+    const { dusk } = this;
+    dusk.left -= dt;
+    dusk.alpha += ((dusk.left > 0 ? dusk.goal : rage * 0.24) - dusk.alpha) * Math.min(1, real * (dusk.left > 0 ? 9 : 3));
+    this.shade.alpha = dusk.alpha;
+    this.shade.visible = dusk.alpha > 0.01;
+    this.glare.alpha = Math.max(0, this.glare.alpha - real * 3.4);
+    this.glare.visible = this.glare.alpha > 0.01;
 
     const fading = battle.phase === 'defeat' && battle.time > 1.5;
     this.fade = clamp(this.fade + dt * (fading ? 1.8 : -1.1));
@@ -697,23 +857,104 @@ export class Stage {
     Object.assign(this.grade.u, { uTime: this.time % 1000, uHeat: this.calm ? 0 : this.scene.heat, uPain: this.pain, uFade: this.fade });
   }
 
-  private drawBars(visible: boolean) {
-    const g = this.bars.clear();
-    if (!visible) return;
-    for (const a of this.actors) {
-      const u = a.unit;
-      if (u.hp <= 0 || a.dissolve > 0.5) continue;
-      const [sx, sy] = this.toScreen(a.x, a.y - a.height);
-      const w = u.boss ? 0 : 30, x = snap(sx / SCALE - w / 2), y = snap(sy / SCALE - 5);
-      if (!u.boss) {
-        g.rect(x - 1, y - 1, w + 2, 4).fill(0x08060a);
-        g.rect(x, y, w * a.shownHp, 2).fill(0xd8c090);
-        g.rect(x, y, w * Math.min(a.shownHp, u.hp / u.maxHp), 2).fill(u.side === 'hero' ? 0x9c2f2b : 0x7c6a58);
-        if (u.shield > 0) g.rect(x, y - 1, w * Math.min(1, u.shield / u.maxHp), 1).fill(0xb8d0f0);
-      }
-      u.statuses.slice(0, 7).forEach((s, i) => {
-        g.rect(sx / SCALE - Math.min(7, u.statuses.length) * 2 + i * 4, y - 5, 3, 3).fill(STATUS[s.kind].color);
-      });
+  /** Alguém cai: o chefe leva a cena junto. */
+  private fall(a: Actor) {
+    const { fx } = this;
+    a.fallen = true;
+    a.attack = a.cast = -1;
+    if (a.unit.boss) {
+      if (!this.calm) this.slow = 0.5;
+      fx.downfall(a, paletteOf(a.look.glow));
+      return;
+    }
+    fx.decal('ash', a.x, a.y + 1, 0.75 * a.size, 7, 0.7);
+    fx.light(a.x, a.y - a.height * 0.5, 50, a.look.glow, 0.5, 0.5);
+    fx.burst(a.x, a.y - a.height * 0.55, 8, [a.look.glow, 0xffffff], 60, { gravity: -30, life: 0.8 });
+    if (a.unit.elite) { fx.ring(a.x, a.y, 5, 60, ELITES[a.unit.elite].color, 0.5, 0.3, 5); this.shake = Math.max(this.shake, 2); }
+  }
+
+  /** O corpo se desfaz em cinzas que o vento leva. */
+  private shed(a: Actor, dt: number) {
+    if (a.dissolve <= 0 || a.dissolve >= 0.97) return;
+    for (let n = dt * (a.unit.boss ? 260 : 90); n > Math.random(); n--) {
+      const s = a.speck();
+      if (!s) return;
+      const ember = Math.random() < 0.22;
+      this.fx.spawn({ x: s.x, y: s.y, vx: rand(-96, -26), vy: rand(-36, 4), gravity: -16, life: rand(0.6, 1.7), size: pick(a.unit.boss ? [1, 2, 2, 3] : [1, 1, 2]), wobble: 20 }, ember ? a.look.glow : mix(s.color, 0xb8a8a0, 0.4), ember);
     }
   }
+
+  /** O que acompanha cada um: condições, selos, fúria e a poeira dos passos. */
+  private adorn(a: Actor, dt: number, pace: number) {
+    const { fx } = this, { unit, look } = a, { floor } = fx, t = this.time;
+    if (a.dissolve > 0.5) return;
+    if (unit.statuses.length || unit.shield > 0) fx.aura(a, new Set(unit.statuses.map((s) => s.kind)), unit.shield > 0 ? Math.min(1, unit.shield / unit.maxHp / 0.4) : 0, a.offset, dt);
+    const { relic, runes, flare } = look;
+    if (relic?.ring) {
+      // Selo lendário no chão, girando
+      floor.ring(a.x, a.y, 20, 6, 1.2, relic.color, 0.75);
+      for (let i = 0; i < 6; i++) { const v = t * 0.7 + (i * Math.PI) / 3; floor.rect(Math.round(a.x + Math.cos(v) * 20) - 1, Math.round(a.y + Math.sin(v) * 6) - 1, 3, 2, relic.color); }
+    }
+    if (runes && flare !== undefined && Math.random() < dt * 9) { const [x, y] = a.tip; this.spawn({ x: x + rand(-5, 5), y: y + rand(-5, 5), vy: rand(-22, -8), life: rand(0.4, 0.9), wobble: 8 }, flare); }
+    if (unit.elite) {
+      const { color } = ELITES[unit.elite], r = 23 * a.size;
+      floor.glow(a.x, a.y, r * 1.3, color, 0.5, r * 0.4);
+      floor.ring(a.x, a.y, r, r * 0.3, 1.4, color, 0.8);
+      for (let i = 0; i < 4; i++) { const v = t * 0.9 + (i * Math.PI) / 2, x = a.x + Math.cos(v) * r, y = a.y + Math.sin(v) * r * 0.3; floor.tri(x - 3, y, x + 3, y, a.x + Math.cos(v) * r * 1.3, a.y + Math.sin(v) * r * 0.39, color); }
+      if (Math.random() < dt * 5) this.spawn({ x: a.x + rand(-r, r), y: a.y + rand(-4, 4), vy: rand(-34, -14), life: rand(0.5, 1.1), wobble: 8 }, color);
+    }
+    if (a.rage > 0.05) {
+      const r = 46 * a.rage, pal = paletteOf(look.glow);
+      floor.glow(a.x, a.y, r * 2.2, look.glow, 0.6 + Math.sin(t * 5) * 0.12, r * 0.6);
+      for (let i = 0; i < 7; i++) { const v = (i / 7) * Math.PI * 2 + t * 0.25, y = a.y + 1 + Math.sin(v) * r * 0.24; if (Math.sin(v) > -0.2) fx.flame(a.x + Math.cos(v) * r, y, 3.4, (9 + Math.sin(t * 6 + i * 2) * 3) * a.rage, pal, i * 4, 0.85); }
+      if (Math.random() < dt * 22 * a.rage) this.spawn({ x: a.x + rand(-r, r), y: a.y - rand(0, a.height * 0.6), vx: rand(-8, 8), vy: rand(-70, -26), life: rand(0.6, 1.4), size: pick([1, 1, 2]), wobble: 16 }, pick(pal.slice(0, 3)));
+    }
+    if (pace > 0.35 && unit.hero && Math.random() < dt * 7) this.spawn({ x: a.x - rand(2, 10), y: a.y + rand(-1, 2), vx: rand(-14, 4), vy: rand(-16, -5), gravity: 12, life: rand(0.3, 0.6), size: pick([1, 2]) }, pick([0x6a5e5a, 0x4a4244]), false);
+  }
+
+  private drawBars(visible: boolean) {
+    const { hud, type } = this, taken: [number, number, number][] = [];
+    for (const a of this.actors) {
+      const u = a.unit, shown = visible && u.hp > 0 && a.dissolve <= 0.5 && !a.downed;
+      if (a.label) a.label.visible = shown;
+      if (!shown) continue;
+      const [sx, sy] = this.toScreen(a.x, a.y - a.height), cx = Math.round(sx / SCALE);
+      const kinds = [...new Set(u.statuses.map((s) => s.kind))];
+      if (u.boss) {
+        // A vida do chefe fica na barra da página; aqui só o escudo e as condições.
+        const y = Math.max(34, Math.round(sy / SCALE) - 14);
+        if (u.shield > 0) { hud.rect(cx - 31, y + 10, 62, 4, 0x08060a); hud.rect(cx - 30, y + 11, 60 * Math.min(1, u.shield / u.maxHp / 0.15), 2, 0xa8c8f4); }
+        this.fx.icons(hud, kinds, cx, y, iconColor);
+        continue;
+      }
+      const elite = u.elite ? ELITES[u.elite].color : 0, w = elite ? 40 : 32, h = elite ? 4 : 3, x = cx - w / 2, tall = 7 + (kinds.length ? 10 : 0) + (elite ? 6 * type : 0);
+      let y = Math.round(sy / SCALE) - 7;
+      // Quando lutam colados, as barras se empilham.
+      for (const [bx, top, base] of taken) if (Math.abs(bx - cx) < 34 && y - tall < base && y + 5 > top) y = Math.round(top) - 5;
+      taken.push([cx, y - tall + 4, y + 5]);
+      const hero = u.side === 'hero', full = hero ? 0xb4342e : elite || 0x9a8468;
+      hud.rect(x - 1, y - 1, w + 2, h + 2, 0x08060a);
+      hud.rect(x, y, w, h, 0x241c20);
+      hud.rect(x, y, w * a.shownHp, h, 0xf0dcae);
+      hud.rect(x, y, w * a.bar, h, full);
+      hud.rect(x, y, w * a.bar, 1, 0xffffff, 0.28);
+      hud.rect(x, y + h - 1, w * a.bar, 1, 0x000000, 0.28);
+      if (u.shield > 0) {
+        // O escudo cobre a vida a partir da esquerda
+        const s = w * Math.min(1, u.shield / u.maxHp);
+        hud.rect(x - 1, y - 2, s + 2, 2, 0x08060a);
+        hud.rect(x, y - 2, s, 2, 0xa8c8f4); hud.rect(x, y - 2, s, 1, 0xf0f8ff);
+      }
+      if (elite) for (const [ex, d] of [[x - 1, -1], [x + w + 1, 1]]) { const m = y + h / 2; hud.tri(ex, m - 4, ex, m + 4, ex + d * 5, m, 0x08060a); hud.tri(ex, m - 2.5, ex, m + 2.5, ex + d * 3, m, elite); }
+      if (kinds.length) this.fx.icons(hud, kinds, cx, y - 10 - (u.shield > 0 ? 1 : 0), iconColor);
+      if (a.label) {
+        a.label.style.fontSize !== 19 * type && (a.label.style.fontSize = 19 * type);
+        a.label.position.set(Math.round(sx), (y - 4 - type * 2.6 - (kinds.length ? 9 : 0)) * SCALE);
+      }
+    }
+    hud.flush();
+  }
 }
+
+const iconColor = (k: StatusKind) => STATUS[k].color;
+const mixLight = (c: number) => paletteOf(c)[1];

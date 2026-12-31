@@ -11,7 +11,7 @@ npm test         # testes da simulação
 npm run build    # versão final em dist/
 ```
 
-Com `npm run dev` ligado, `/dev/arte.html` mostra todos os personagens, `/dev/arte.html?cenas` os cenários e `/dev/zoom.html?ids=knight,bossKing` as poses ampliadas (com `&itens`, um herói em cada raridade).
+Com `npm run dev` ligado, `/dev/arte.html` mostra todos os personagens, `/dev/arte.html?cenas&ciclo=2` os cenários, `/dev/efeitos.html` os efeitos e `/dev/zoom.html?ids=knight,bossKing` as poses ampliadas (com `&itens`, um herói em cada raridade).
 
 ## Organização
 
@@ -23,8 +23,8 @@ Com `npm run dev` ligado, `/dev/arte.html` mostra todos os personagens, `/dev/ar
 | `src/gear.ts` | Itens: raridades, atributos, lendários, chances de queda e aprimoramento. |
 | `src/describe.ts` | Gera os textos das habilidades a partir dos dados. |
 | `src/save.ts` | Leitura e validação do save. |
-| `src/art/` | Pixel art gerada por código: rasterizador (`pix`), volumes e luz (`body`), personagens (`figures`), aparência dos equipamentos (`dress`), ícones (`icons`) e cenários (`scenery`). |
-| `src/view/` | Palco em PixiJS: paralaxe, névoa, partículas, efeitos e animação. |
+| `src/art/` | Pixel art gerada por código: rasterizador (`pix`), volumes e luz (`body`), personagens (`figures`, `looks`, `rig`, `heads`, `arms`, `wear`), aparência dos equipamentos (`dress`), ícones (`icons`) e cenários (`scenery`, `pieces`, `backdrops`). |
+| `src/view/` | Palco em PixiJS: paralaxe e animação (`stage`), vida do cenário (`ambience`), efeitos de combate (`effects`, `ink`), névoa e cor (`shaders`). |
 | `src/main.ts`, `src/tree.ts`, `src/arsenal.ts`, `src/codex.ts` | Interface em HTML: fichas, talentos, arsenal, escolha de fase e avisos. |
 
 `PACE=1 npm test` imprime a fase alcançada e as derrotas por zona de um jogador ativo ao longo de 2 horas, útil ao mexer no balanceamento.

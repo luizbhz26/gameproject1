@@ -21,8 +21,8 @@ function radial(size: number, alpha: (d: number, angle: number) => number): Text
 }
 
 export const makeTextures = () => ({
-  glow: radial(64, (d) => (1 - d) ** 2 * 0.95),
-  halo: radial(128, (d) => (1 - d) ** 2 * 0.95),
+  glow: radial(64, (d) => Math.max(0, 1 - d) ** 2 * 0.95),
+  halo: radial(128, (d) => Math.max(0, 1 - d) ** 2 * 0.95),
   rays: radial(300, (d, a) => (1 - d) ** 1.4 * 0.5 * Math.max(0, Math.sin(a * 9) * 0.5 + Math.sin(a * 14 + 1.7) * 0.4 + 0.1)),
   shadow: radial(32, (d) => Math.min(0.75, (1 - d) * 1.9)),
 });
