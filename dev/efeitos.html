@@ -1,0 +1,58 @@
+<!doctype html><meta charset="utf-8"><title>Folha de efeitos</title>
+<style>body{margin:0;background:#222;color:#eee;font:12px sans-serif}#host{position:absolute;left:-9999px}canvas{display:block}</style>
+<!-- Monta o palco com um combate parado, dispara eventos e fotografa instantes escolhidos.
+     No console: await lab.sheet({ stage: 5, times: [.3, .45, .6], fire: (g, L) => L.skill('pyromancer', 'Primeira Chama') }) -->
+<div id="host"></div><canvas id="out"></canvas>
+<script type="module">
+import { Stage } from '/src/view/stage.ts';
+import { HEROES, HERO_IDS, ENEMIES, ZONES, ELITES } from '/src/data.ts';
+import { createGame, newSave, tick } from '/src/engine.ts';
+const out = document.getElementById('out');
+const every = (v) => (v && typeof v === 'object' ? [...(v.name && v.effects ? [v] : []), ...Object.values(v).flatMap(every)] : []);
+const skills = [HEROES, ENEMIES, ZONES, ELITES].flatMap(every);
+async function open({ stage = 5, party = ['knight', 'priestess', 'pyromancer', 'huntress'], level = 40, talents = {}, live = false } = {}) {
+  const s = { ...newSave(), stage, maxStage: stage, party, talents, levels: Object.fromEntries(HERO_IDS.map((id) => [id, level])) };
+  const game = createGame(s);
+  const view = await Stage.create(document.getElementById('host'), game);
+  view.app.ticker.stop();
+  const all = () => [...game.battle.heroes, ...game.battle.enemies];
+  const who = (k) => (typeof k === 'number' ? game.battle.enemies[k] : game.battle.heroes.find((h) => h.hero === k));
+  const L = {
+    game, view, who,
+    step(seconds) { for (let t = seconds; t > 1e-6; t -= 1 / 40) { view.drawCost = 0; view.update(Math.min(t, 1 / 40)); } },
+    skill(from, name, to, proc = false) {
+      const unit = who(from), skill = skills.find((x) => x.name === name);
+      const foe = skill.effects.some((e) => ['enemy', 'enemies', 'weakest'].includes(e.to)), many = skill.effects.some((e) => ['enemies', 'allies'].includes(e.to));
+      const side = (unit.side === 'hero') === foe ? game.battle.enemies : game.battle.heroes;
+      const targets = to ?? (many ? side : foe ? side.slice(0, 1) : skill.effects.some((e) => e.to === 'self') ? [unit] : side.slice(1, 2));
+      const list = [{ type: 'skill', uid: unit.uid, skill, targets: targets.map((u) => u.uid), proc }];
+      if (foe && skill.effects.some((e) => e.do === 'damage')) for (const u of targets) list.push({ type: 'damage', uid: u.uid, amount: 900 + Math.random() * 900, crit: false, from: unit.uid });
+      view.handle(list);
+    },
+    attack(from, to, crit = false) { const a = who(from), b = who(to); view.handle([{ type: 'attack', uid: a.uid, target: b.uid }, { type: 'damage', uid: b.uid, amount: 1234, crit, from: a.uid }]); },
+    event(e) { view.handle([e]); },
+    all,
+  };
+  if (!live) { L.step(2.4); game.battle.phase = 'fight'; L.step(1.2); }
+  return L;
+}
+window.lab = {
+  open, tick,
+  async sheet({ times, fire, cols = 3, width = 640, crop = [0, 0, 1, 1], ...opt }) {
+    const L = await open(opt), cv = L.view.app.canvas;
+    const sw = cv.width * crop[2], sh = cv.height * crop[3], h = Math.round((width * sh) / sw);
+    out.width = width * cols; out.height = h * Math.ceil(times.length / cols);
+    const ctx = out.getContext('2d');
+    fire(L.game, L);
+    let now = 0;
+    times.forEach((t, i) => {
+      L.step(t - now); now = t;
+      L.view.app.render();
+      ctx.drawImage(cv, cv.width * crop[0], cv.height * crop[1], sw, sh, (i % cols) * width, Math.floor(i / cols) * h, width, h);
+      ctx.fillStyle = '#fff'; ctx.fillText(t.toFixed(2), (i % cols) * width + 6, Math.floor(i / cols) * h + 14);
+    });
+    cv.remove();
+  },
+};
+document.title = 'ok';
+</script>
