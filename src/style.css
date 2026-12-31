@@ -27,7 +27,8 @@ button.go:disabled { background: #241a1d; border-color: var(--line); }
 #stage canvas { display: block; width: 100%; height: 100%; }
 #place { position: absolute; left: 14px; top: 10px; text-shadow: 0 1px 4px #000, 0 0 12px #000; display: grid; pointer-events: none; }
 #zone { font: 700 clamp(14px, 2.4vw, 22px) var(--title); }
-#step { font-size: clamp(13px, 1.7vw, 16px); color: #d5c9ba; }
+#step { justify-self: start; min-height: 32px; margin: 2px 0 0 -8px; padding: 2px 8px; background: #100c1099; font-weight: 500; font-size: clamp(13px, 1.7vw, 16px); color: #d5c9ba; pointer-events: auto; }
+#step::after { content: ' ▾'; }
 #push { position: absolute; right: 10px; top: 10px; background: #100c10cc; font-size: 15px; }
 #push.go { background: var(--blood); }
 #boss { position: absolute; left: 14%; right: 14%; bottom: 6%; text-shadow: 0 1px 4px #000; pointer-events: none; }
@@ -91,6 +92,37 @@ dialog::backdrop { background: #050306d9; }
 .detail .why { color: #e0917f; }
 .skills { display: grid; gap: 6px; margin: 12px 0 0; padding: 0; list-style: none; }
 .skills b { color: var(--ash); }
+
+.item { position: relative; width: 48px; min-height: 48px; height: 48px; padding: 0; display: grid; place-items: center; border: 2px solid var(--c, var(--line)); background: radial-gradient(color-mix(in srgb, var(--c, #000) 30%, #120e12), #120e12 75%); }
+.item img { width: 40px; height: 40px; image-rendering: pixelated; }
+.item[aria-pressed=true] { outline: 2px solid var(--ink); outline-offset: 1px; }
+.item i { position: absolute; font: 700 13px/1 'Alegreya Sans', sans-serif; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 3px #000; }
+.item .plus { right: 2px; bottom: 2px; }
+.item .up { right: 2px; top: 2px; color: #9fdc86; }
+.item .lock { left: 3px; bottom: 2px; color: var(--ash); }
+.item.empty { border-style: dashed; }
+.slots { display: flex; gap: 6px; margin-top: 6px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.tabs [aria-pressed=true] { background: var(--ash); color: #1a1412; }
+.tree-head + .tabs { margin-top: 12px; }
+.worn { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: end; margin: 14px 0; }
+.worn div { display: grid; gap: 4px; }
+.worn > button { margin-left: auto; }
+.gear-detail { position: static; display: block; }
+.sheets { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 20px; }
+.sheet .kind, .sheet .lore { color: var(--dim); }
+.sheet .legend { margin-top: 6px; }
+.gear-detail .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+button small { font-weight: 500; font-size: 14px; margin-left: 4px; }
+.bag { display: grid; grid-template-columns: repeat(auto-fill, 48px); gap: 8px; min-height: 48px; }
+.bag p { grid-column: 1 / -1; }
+#gear .row { justify-content: space-between; align-items: center; }
+select, input { font: inherit; color: var(--ink); background: var(--panel2); border: 1px solid var(--line); min-height: 44px; padding: 6px 10px; }
+#stages { width: min(560px, calc(100% - 16px)); }
+#stage-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0; }
+#stage-form input { width: 110px; }
+.bosses { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.bosses li { display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #100d11; border: 1px solid var(--line); padding: 10px; }
 
 @media (max-width: 680px) {
   header, footer { padding-inline: 12px; }

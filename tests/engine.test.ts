@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { BALANCE, HEROES, HERO_IDS, type HeroId } from '../src/data';
 import {
-  advance, allNodes, chosenPath, createGame, deriveHero, learnTalent, resetTalents, talentBlock, isBossStage, levelCost, levelUp, maxAffordable, newSave, setPushing, tick, toggleParty, zoneOf,
+  advance, allNodes, chosenPath, createGame, deriveHero, learnTalent, resetTalents, talentBlock, equip, equipBest, goToStage, salvage, unequip, upgradeItem, isBossStage, levelCost, levelUp, maxAffordable, newSave, setPushing, tick, toggleParty, zoneOf,
 } from '../src/engine';
+import { BAG_SIZE, LEGENDARY, itemScore, makeItem, rollItem, salvageValue, upgradeCost, type Item } from '../src/gear';
 import { parseSave } from '../src/save';
 
 function seeded(seed = 1) {
@@ -57,6 +58,12 @@ describe('progressão', () => {
         }
       }
       spendAll(game, path);
+      for (const id of game.save.party) equipBest(game, id);
+      salvage(game, () => true);
+      for (;;) {
+        const worn = game.save.party.flatMap((id) => Object.values(game.save.gear[id] ?? {})).sort((a, b) => a.plus - b.plus);
+        if (!worn.some((i) => upgradeItem(game, i.id))) break;
+      }
       if (!game.save.pushing) setPushing(game, true);
       reached[minute] = game.save.maxStage;
     }
@@ -144,10 +151,98 @@ describe('talentos', () => {
   });
 });
 
+describe('equipamentos', () => {
+  const withBag = (...rarities: number[]) => {
+    const rng = seeded(3);
+    const bag = rarities.map((r, i) => makeItem(r, 20, i + 1, rng));
+    return createGame({ ...newSave(), bag, nextItem: bag.length + 1 }, seeded());
+  };
+
+  it('primeira vitória sobre um chefe sempre dá item raro ou melhor', () => {
+    for (let seed = 0; seed < 200; seed++) expect(rollItem('firstBoss', 10, 1, seeded(seed))!.rarity).toBeGreaterThanOrEqual(2);
+  });
+
+  it('as raridades respeitam as chances', () => {
+    const rng = seeded(5), counts = [0, 0, 0, 0, 0];
+    for (let i = 0; i < 40000; i++) { const item = rollItem('boss', 10, 1, rng); if (item) counts[item.rarity]++; }
+    const total = counts.reduce((a, b) => a + b);
+    expect(total / 40000).toBeCloseTo(0.45, 1);
+    expect(counts[0]).toBe(0);
+    expect(counts[LEGENDARY] / total).toBeCloseTo(0.04, 1);
+  });
+
+  it('equipar troca com a mochila, fortalece e nunca perde itens', () => {
+    const game = withBag(0, 1, 2, 3, 4, 4, 3);
+    const before = deriveHero('knight', 1).atk;
+    equipBest(game, 'knight');
+    equipBest(game, 'priestess');
+    const worn = Object.values(game.save.gear).flatMap((g) => Object.values(g));
+    expect(worn.length + game.save.bag.length).toBe(7);
+    const s = deriveHero('knight', 1, {}, game.save.gear.knight);
+    expect(s.atk + s.hp / 20).toBeGreaterThan(before);
+    const [slot, item] = Object.entries(game.save.gear.knight!)[0] as ['weapon', Item];
+    expect(unequip(game, 'knight', slot)).toBe(true);
+    expect(equip(game, 'executioner', item.id)).toBe(false);
+    expect(game.save.bag).toContain(item);
+  });
+
+  it('lendários concedem a habilidade própria', () => {
+    const game = withBag(4);
+    equip(game, 'knight', 1);
+    expect(game.battle.heroes.find((u) => u.hero === 'knight')!.skills).toHaveLength(2);
+  });
+
+  it('aprimorar cobra fragmentos e desmanchar poupa os travados', () => {
+    const game = withBag(3, 0);
+    const [epic, common] = game.save.bag;
+    expect(upgradeItem(game, epic.id)).toBe(false);
+    game.save.shards = 100;
+    const cost = upgradeCost(epic), score = itemScore(epic);
+    expect(upgradeItem(game, epic.id)).toBe(true);
+    expect(game.save.shards).toBe(100 - cost);
+    expect(itemScore(epic)).toBeGreaterThan(score);
+    expect(salvageValue(epic)).toBeLessThan(20 + cost);
+    epic.locked = true;
+    expect(salvage(game, () => true)).toBe(1);
+    expect(game.save.bag).toEqual([epic]);
+    expect(common.locked).toBe(false);
+  });
+
+  it('a mochila nunca passa do limite e guarda os melhores', () => {
+    const levels = { knight: 60, priestess: 60, pyromancer: 60 };
+    const game = createGame({ ...newSave(), levels, stage: 20, maxStage: 20, pushing: false }, seeded());
+    const result = advance(game, 4 * 3600);
+    expect(result.items).toBeGreaterThan(BAG_SIZE);
+    expect(game.save.bag).toHaveLength(BAG_SIZE);
+    expect(result.shards).toBeGreaterThan(0);
+    expect(new Set(game.save.bag.map((i) => i.id)).size).toBe(BAG_SIZE);
+  });
+
+  it('só repete fases já alcançadas, sem avançar sozinho', () => {
+    const game = createGame({ ...newSave(), stage: 12, maxStage: 12 }, seeded());
+    expect(goToStage(game, 13)).toBe(false);
+    expect(goToStage(game, 10)).toBe(true);
+    expect(game.save).toMatchObject({ stage: 10, pushing: false, maxStage: 12 });
+    expect(game.battle.enemies[0].boss).toBe(true);
+  });
+
+  it('o save guarda itens, descarta os inválidos e aceita saves antigos', () => {
+    const game = withBag(2, 4, 1);
+    equip(game, 'knight', 1);
+    expect(parseSave(JSON.stringify(game.save))).toEqual(game.save);
+    const bad = { ...game.save, bag: [{ ...game.save.bag[0], rarity: 9 }, { ...game.save.bag[0], mods: { crit: 99 } }, game.save.bag[0], null] };
+    const read = parseSave(JSON.stringify(bad))!;
+    expect(read.bag).toHaveLength(1);
+    const { gear, bag, shards, autoSalvage, nextItem, ...old } = newSave(5);
+    void [gear, bag, shards, autoSalvage, nextItem];
+    expect(parseSave(JSON.stringify(old))).toEqual(newSave(5));
+  });
+});
+
 describe('offline e save', () => {
   it('rende ouro offline, com teto e sem tempo negativo', () => {
     const game = createGame({ ...newSave(), pushing: false }, seeded());
-    expect(advance(game, -500)).toEqual({ seconds: 0, gold: 0, stages: 0 });
+    expect(advance(game, -500)).toEqual({ seconds: 0, gold: 0, stages: 0, items: 0, shards: 0 });
     const result = advance(game, 1e9);
     expect(result.seconds).toBe(BALANCE.offlineCapSeconds);
     expect(result.gold).toBeGreaterThan(0);

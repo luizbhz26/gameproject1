@@ -1,11 +1,14 @@
 import './style.css';
-import { Figure, REST, lookFor } from './art/figures';
+import { hasBetter, itemFace, openArsenal, openStages, refreshArsenal } from './arsenal';
+import { heroLook, lookKey } from './art/dress';
+import { Figure, REST } from './art/figures';
 import { BALANCE, HEROES, HERO_IDS, MAX_PARTY, STAGES_PER_ZONE, type HeroId } from './data';
 import {
-  TICK, advance, chosenPath, className, createGame, deriveHero, freePoints, levelCost, levelUp, maxAffordable, newSave, setPushing, tick, toggleParty, zoneOf,
+  TICK, advance, className, createGame, deriveHero, freePoints, levelCost, levelUp, maxAffordable, newSave, setPushing, tick, toggleParty, zoneOf,
   type Battle, type Game, type GameEvent,
 } from './engine';
 import { compact, duration } from './format';
+import { LEGENDARY, RARITIES, SLOTS, SLOT_NAMES, itemName } from './gear';
 import { loadSave, storeSave } from './save';
 import { openTree } from './tree';
 import { Stage } from './view/stage';
@@ -20,6 +23,20 @@ let buyAmount = 1;
 
 const banners: { html: string; death: boolean }[] = [];
 let bannerBusy = false;
+
+function drawSlots(card: Card, id: HeroId) {
+  SLOTS.forEach((slot, i) => {
+    const b = card.slots[i], item = game.save.gear[id]?.[slot], better = hasBetter(game, id, slot);
+    const key = `${item ? `${item.id}+${item.plus}` : ''}|${better}`;
+    if (b.dataset.v === key) return;
+    b.dataset.v = key;
+    b.classList.toggle('empty', !item);
+    b.style.setProperty('--c', item ? RARITIES[item.rarity].color : '');
+    b.innerHTML = (item ? itemFace(item) : '') + (better ? '<i class="up">▲</i>' : '');
+    b.title = `${SLOT_NAMES[slot]}: ${item ? itemName(item, id) : 'vazio'}${better ? ' (há algo melhor na mochila)' : ''}`;
+    b.setAttribute('aria-label', b.title);
+  });
+}
 
 /** `title` e `sub` vêm sempre dos dados do jogo, nunca de fora. */
 function banner(title: string, sub = '', death = false) {
@@ -54,12 +71,13 @@ function note(title: string, text: string, actions: [string, (() => void) | null
 
 // ---------- Fichas dos heróis ----------
 
-interface Card { root: HTMLElement; portrait: string; set: (name: string, text: string) => void; level: HTMLButtonElement; talents: HTMLButtonElement; party: HTMLButtonElement }
+interface Card { root: HTMLElement; portrait: string; set: (name: string, text: string) => void; level: HTMLButtonElement; talents: HTMLButtonElement; slots: HTMLButtonElement[]; party: HTMLButtonElement }
 
 function makeCard(id: HeroId): Card {
   const root = document.createElement('article');
   root.innerHTML = `<canvas width="69" height="78"></canvas>
-    <div><h3><b data-f="name"></b><span data-f="level"></span></h3><p class="class" data-f="class"></p><p class="stats" data-f="stats"></p></div>
+    <div><h3><b data-f="name"></b><span data-f="level"></span></h3><p class="class" data-f="class"></p><p class="stats" data-f="stats"></p>
+    <div class="slots">${SLOTS.map((s) => `<button type="button" class="item" data-slot="${s}"></button>`).join('')}</div></div>
     <div class="acts"><button type="button" class="level go"><span data-f="up"></span><span data-f="cost"></span></button>
     <button type="button" class="talents"></button><button type="button" class="party"></button></div>`;
   const cache = new Map<string, string>();
@@ -70,10 +88,11 @@ function makeCard(id: HeroId): Card {
       cache.set(name, text);
       root.querySelector(`[data-f=${name}]`)!.textContent = text;
     },
-    level: root.querySelector('.level')!, talents: root.querySelector('.talents')!, party: root.querySelector('.party')!,
+    level: root.querySelector('.level')!, talents: root.querySelector('.talents')!, slots: [...root.querySelectorAll<HTMLButtonElement>('[data-slot]')], party: root.querySelector('.party')!,
   };
   card.level.onclick = () => { levelUp(game, id, purchase(id).count); refresh(); };
   card.talents.onclick = () => openTree(game, id, () => { save(); refresh(); });
+  card.slots.forEach((b, i) => { b.onclick = () => openArsenal(game, id, SLOTS[i], () => { save(); refresh(); }); });
   card.party.onclick = () => { toggleParty(game, id); save(); refresh(); };
   $('heroes').append(root);
   return card;
@@ -88,10 +107,10 @@ function purchase(id: HeroId) {
 }
 
 function drawPortrait(card: Card, id: HeroId) {
-  const key = `${id}:${chosenPath(id, game.save.talents[id])?.id ?? ''}`;
+  const key = lookKey(game.save, id);
   if (card.portrait === key) return;
   card.portrait = key;
-  const figure = new Figure(lookFor(...(key.split(':') as [string, string])));
+  const figure = new Figure(heroLook(game.save, id));
   const ctx = card.root.querySelector('canvas')!.getContext('2d')!;
   ctx.clearRect(0, 0, 69, 78);
   ctx.drawImage(figure.draw({ ...REST, time: 0.4 }), 30 - figure.ox, 75 - figure.oy);
@@ -102,17 +121,20 @@ function setText(el: HTMLElement, text: string) { if (el.textContent !== text) e
 function refresh() {
   const { save } = game;
   setText($('gold'), compact(save.gold));
+  stage?.restyle();
+  refreshArsenal(game);
   for (const id of HERO_IDS) {
     const card = cards[id], def = HEROES[id], level = save.levels[id];
     drawPortrait(card, id);
     const locked = level === undefined, inParty = save.party.includes(id);
     card.root.className = `hero${locked ? ' locked' : inParty ? '' : ' out'}`;
-    for (const b of [card.level, card.talents, card.party]) b.hidden = locked;
+    for (const b of [card.level, card.talents, card.party, ...card.slots]) b.hidden = locked;
     card.set('name', locked ? 'Alguém espera' : def.name);
     card.set('level', locked ? '' : `Nível ${level}`);
     card.set('class', locked ? `Alcance a fase ${def.unlockStage} para encontrar.` : className(id, save.talents[id]));
     if (locked) { card.set('stats', ''); continue; }
-    const { hp, atk } = deriveHero(id, level, save.talents[id]);
+    drawSlots(card, id);
+    const { hp, atk } = deriveHero(id, level, save.talents[id], save.gear[id]);
     card.set('stats', `Vida ${compact(hp)} · Ataque ${compact(atk)}`);
     const { count, cost } = purchase(id);
     card.set('up', count > 1 ? `Subir ${count} níveis` : 'Subir nível');
@@ -153,7 +175,9 @@ let shownZone = '';
 
 function announce(events: GameEvent[]) {
   const { battle } = game;
+  let legend = '';
   for (const e of events) if (e.type === 'unlock') banner(HEROES[e.hero].name, `${HEROES[e.hero].className} oferece a própria lâmina.`);
+    else if (e.type === 'loot' && e.item.rarity === LEGENDARY && !e.salvaged) legend = itemName(e.item);
   if (battle !== shownBattle) {
     shownBattle = battle;
     const { zone } = zoneOf(game.save.stage);
@@ -162,7 +186,9 @@ function announce(events: GameEvent[]) {
   if (battle.phase !== shownPhase) {
     shownPhase = battle.phase;
     if (battle.phase === 'defeat') banner('As cinzas te chamam', 'O grupo recua. Fique mais forte e volte a avançar.', true);
-    if (battle.phase === 'victory' && battle.enemies[0].boss) banner('Horror silenciado', `${battle.enemies[0].name} tombou.`);
+    const boss = battle.phase === 'victory' && battle.enemies[0].boss;
+    if (legend) banner(legend, boss ? `${battle.enemies[0].name} tombou e deixou um item lendário.` : 'Um item lendário caiu.');
+    else if (boss) banner('Horror silenciado', `${battle.enemies[0].name} tombou.`);
   }
 }
 
@@ -192,7 +218,7 @@ function catchUp(seconds: number) {
   refresh();
   if (seconds < 60) return;
   const capped = seconds > BALANCE.offlineCapSeconds ? ` (o limite é ${duration(BALANCE.offlineCapSeconds)})` : '';
-  note('Enquanto você descansava', `O grupo lutou por ${duration(result.seconds)}${capped} e juntou <b>${compact(result.gold)} cinzas</b>${result.stages ? `, avançando ${result.stages} ${result.stages === 1 ? 'fase' : 'fases'}` : ''}.`, [['Seguir viagem', () => {}]]);
+  note('Enquanto você descansava', `O grupo lutou por ${duration(result.seconds)}${capped} e juntou <b>${compact(result.gold)} cinzas</b>${result.stages ? `, avançando ${result.stages} ${result.stages === 1 ? 'fase' : 'fases'}` : ''}.${result.items ? ` Encontrou ${result.items} ${result.items === 1 ? 'item' : 'itens'}${result.shards ? ` e guardou ${compact(result.shards)} fragmentos dos que não couberam` : ''}.` : ''}`, [['Seguir viagem', () => {}]]);
 }
 
 function save() {
@@ -208,8 +234,9 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#amount button')) 
 }
 document.querySelector<HTMLButtonElement>('#amount button')!.click();
 
+$('step').onclick = () => openStages(game, () => { save(); refresh(); });
 $('push').onclick = () => { setPushing(game, !game.save.pushing); refresh(); };
-$('reset').onclick = () => note('Recomeçar do zero?', 'Todos os níveis, talentos e cinzas serão apagados. Não há como desfazer.', [
+$('reset').onclick = () => note('Recomeçar do zero?', 'Todos os níveis, talentos, equipamentos e cinzas serão apagados. Não há como desfazer.', [
   ['Manter progresso', null],
   ['Apagar tudo', () => {
     const fresh = createGame(newSave(Date.now()));

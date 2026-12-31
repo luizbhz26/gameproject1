@@ -3,6 +3,7 @@ import {
   BALANCE, BASE_MODS, ENEMIES, HEROES, HERO_IDS, MAX_PARTY, OATH_LEVEL, STAGES_PER_ZONE, STATUS, ZONES, talentPoints,
   type Effect, type EnemyId, type HeroId, type Mods, type Skill, type StatusKind, type TalentNode, type Target, type ZoneDef,
 } from './data';
+import { BAG_SIZE, MAX_PLUS, SLOTS, gearBonus, itemScore, legendOf, rollItem, salvageValue, upgradeCost, type Gear, type Item, type Slot } from './gear';
 
 export const TICK = 0.1;
 
@@ -18,6 +19,12 @@ export interface Save {
   /** Nível de cada herói já desbloqueado. */
   levels: Partial<Record<HeroId, number>>;
   talents: Partial<Record<HeroId, Talents>>;
+  gear: Partial<Record<HeroId, Gear>>;
+  bag: Item[];
+  shards: number;
+  /** Itens até esta raridade viram fragmentos ao cair. -1 desliga. */
+  autoSalvage: number;
+  nextItem: number;
   party: HeroId[];
   lastSeen: number;
 }
@@ -49,6 +56,7 @@ export type GameEvent =
   | { type: 'skill'; uid: number; skill: Skill; targets: number[] }
   | { type: 'damage'; uid: number; amount: number; crit: boolean; from: number; dot?: StatusKind }
   | { type: 'heal'; uid: number; amount: number }
+  | { type: 'loot'; item: Item; salvaged: boolean }
   | { type: 'unlock'; hero: HeroId };
 
 export interface Battle {
@@ -64,7 +72,7 @@ export interface Game { save: Save; battle: Battle; events: GameEvent[]; rng: ()
 export function newSave(now = 0): Save {
   return {
     version: 1, gold: 0, stage: 1, maxStage: 1, pushing: true,
-    levels: { knight: 1, priestess: 1, pyromancer: 1 }, talents: {},
+    levels: { knight: 1, priestess: 1, pyromancer: 1 }, talents: {}, gear: {}, bag: [], shards: 0, autoSalvage: -1, nextItem: 1,
     party: ['knight', 'priestess', 'pyromancer'], lastSeen: now,
   };
 }
@@ -105,10 +113,17 @@ export function talentBlock(save: Save, id: HeroId, nodeId: string): string | nu
 }
 
 /** Atributos e habilidades finais de um herói. */
-export function deriveHero(id: HeroId, level: number, talents: Talents = {}) {
+export function deriveHero(id: HeroId, level: number, talents: Talents = {}, gear: Gear = {}) {
   const def = HEROES[id];
   const mods = { ...BASE_MODS };
   const skills = [def.innate];
+  for (const slot of SLOTS) {
+    const item = gear[slot];
+    if (!item) continue;
+    for (const [key, value] of Object.entries(item.mods)) mods[key as keyof Mods] += value;
+    const legend = legendOf(item);
+    if (legend) skills.push(legend.skill);
+  }
   for (const node of allNodes(id)) {
     const rank = talents[node.id] ?? 0;
     if (!rank) continue;
@@ -116,7 +131,8 @@ export function deriveHero(id: HeroId, level: number, talents: Talents = {}) {
     if (node.skill) skills.push(node.skill);
   }
   const scale = BALANCE.heroGrowth ** (level - 1);
-  return { hp: def.hp * scale * (1 + mods.hp), atk: def.atk * scale * (1 + mods.atk), mods, skills };
+  const bonus = gearBonus(gear);
+  return { hp: def.hp * scale * (1 + mods.hp) * (1 + bonus.hp), atk: def.atk * scale * (1 + mods.atk) * (1 + bonus.atk), mods, skills };
 }
 
 // ---------- Economia e fases ----------
@@ -155,7 +171,7 @@ const readySkills = (skills: Skill[]) => skills.map((skill, i) => ({ skill, read
 
 function makeHero(save: Save, id: HeroId): Unit {
   const def = HEROES[id];
-  const { hp, atk, mods, skills } = deriveHero(id, save.levels[id] ?? 1, save.talents[id]);
+  const { hp, atk, mods, skills } = deriveHero(id, save.levels[id] ?? 1, save.talents[id], save.gear[id]);
   return {
     uid: nextUid++, side: 'hero', hero: id, sprite: id, name: def.name, boss: false, hp, maxHp: hp, atk, mods,
     interval: def.interval, threat: def.threat, shield: 0, attackIn: def.interval * 0.4, skills: readySkills(skills), statuses: [],
@@ -382,6 +398,9 @@ export function tick(game: Game): void {
     battle.phase = 'victory';
     battle.time = 0;
     save.gold += stageGold(save.stage);
+    const first = save.pushing && save.stage === save.maxStage;
+    const item = rollItem(!isBossStage(save.stage) ? 'normal' : first ? 'firstBoss' : 'boss', save.stage, save.nextItem, game.rng);
+    if (item) gainItem(game, item);
     if (save.pushing) {
       save.stage++;
       save.maxStage = Math.max(save.maxStage, save.stage);
@@ -397,15 +416,15 @@ export function tick(game: Game): void {
 }
 
 /** Simula um período inteiro de uma vez (aba em segundo plano ou jogo fechado). */
-export function advance(game: Game, seconds: number): { seconds: number; gold: number; stages: number } {
+export function advance(game: Game, seconds: number): { seconds: number; gold: number; stages: number; items: number; shards: number } {
   const simulated = Math.min(Math.max(0, seconds), BALANCE.offlineCapSeconds);
-  const { gold, maxStage } = game.save;
+  const { gold, maxStage, nextItem, shards } = game.save;
   for (let i = Math.round(simulated / TICK); i > 0; i--) {
     game.events.length = 0;
     tick(game);
   }
   game.events.length = 0;
-  return { seconds: simulated, gold: game.save.gold - gold, stages: game.save.maxStage - maxStage };
+  return { seconds: simulated, gold: game.save.gold - gold, stages: game.save.maxStage - maxStage, items: game.save.nextItem - nextItem, shards: game.save.shards - shards };
 }
 
 // ---------- Ações do jogador ----------
@@ -426,7 +445,7 @@ function unlockHeroes(game: Game): void {
 function refreshUnit(game: Game, id: HeroId): void {
   const unit = game.battle.heroes.find((u) => u.hero === id);
   if (!unit) return;
-  const { hp, atk, mods, skills } = deriveHero(id, game.save.levels[id] ?? 1, game.save.talents[id]);
+  const { hp, atk, mods, skills } = deriveHero(id, game.save.levels[id] ?? 1, game.save.talents[id], game.save.gear[id]);
   unit.hp *= hp / unit.maxHp;
   unit.maxHp = hp;
   unit.atk = atk;
@@ -458,6 +477,105 @@ export function learnTalent(game: Game, id: HeroId, nodeId: string): boolean {
 export function resetTalents(game: Game, id: HeroId): void {
   delete game.save.talents[id];
   refreshUnit(game, id);
+}
+
+// ---------- Equipamentos ----------
+
+function gainItem(game: Game, item: Item): void {
+  const { save } = game;
+  save.nextItem++;
+  let salvaged = item.rarity <= save.autoSalvage;
+  if (salvaged) save.shards += salvageValue(item);
+  else {
+    save.bag.push(item);
+    if (save.bag.length > BAG_SIZE) {
+      // Mochila cheia: o pior item destravado vira fragmentos (pode ser o que acabou de cair).
+      const loose = save.bag.filter((i) => !i.locked);
+      const worst = loose.reduce((a, b) => (b.rarity < a.rarity || (b.rarity === a.rarity && itemScore(b) < itemScore(a)) ? b : a));
+      salvaged = worst === item;
+      save.shards += salvageValue(worst);
+      save.bag = save.bag.filter((i) => i !== worst);
+    }
+  }
+  game.events.push({ type: 'loot', item, salvaged });
+}
+
+export function equip(game: Game, id: HeroId, itemId: number): boolean {
+  const { save } = game;
+  const item = save.bag.find((i) => i.id === itemId);
+  if (!item || save.levels[id] === undefined) return false;
+  const gear = (save.gear[id] ??= {});
+  const old = gear[item.slot];
+  save.bag = save.bag.filter((i) => i !== item);
+  if (old) save.bag.push(old);
+  gear[item.slot] = item;
+  refreshUnit(game, id);
+  return true;
+}
+
+export function unequip(game: Game, id: HeroId, slot: Slot): boolean {
+  const { save } = game;
+  const item = save.gear[id]?.[slot];
+  if (!item || save.bag.length >= BAG_SIZE) return false;
+  delete save.gear[id]![slot];
+  save.bag.push(item);
+  refreshUnit(game, id);
+  return true;
+}
+
+/** Troca cada espaço pelo melhor item da mochila. Retorna quantos mudaram. */
+export function equipBest(game: Game, id: HeroId): number {
+  let changed = 0;
+  for (const slot of SLOTS) {
+    const options = game.save.bag.filter((i) => i.slot === slot);
+    if (!options.length) continue;
+    const best = options.reduce((a, b) => (itemScore(b) > itemScore(a) ? b : a));
+    const current = game.save.gear[id]?.[slot];
+    if ((!current || itemScore(best) > itemScore(current)) && equip(game, id, best.id)) changed++;
+  }
+  return changed;
+}
+
+/** Procura um item na mochila ou em uso. */
+export function findItem(save: Save, itemId: number): { item: Item; hero?: HeroId } | null {
+  const loose = save.bag.find((i) => i.id === itemId);
+  if (loose) return { item: loose };
+  for (const hero of HERO_IDS) for (const slot of SLOTS) {
+    const item = save.gear[hero]?.[slot];
+    if (item?.id === itemId) return { item, hero };
+  }
+  return null;
+}
+
+export function upgradeItem(game: Game, itemId: number): boolean {
+  const { save } = game;
+  const found = findItem(save, itemId);
+  if (!found || found.item.plus >= MAX_PLUS) return false;
+  const cost = upgradeCost(found.item);
+  if (save.shards < cost) return false;
+  save.shards -= cost;
+  found.item.plus++;
+  if (found.hero) refreshUnit(game, found.hero);
+  return true;
+}
+
+/** Desmancha itens da mochila que atendem ao filtro e não estão travados. */
+export function salvage(game: Game, match: (item: Item) => boolean): number {
+  const { save } = game;
+  const gone = save.bag.filter((i) => !i.locked && match(i));
+  save.shards += gone.reduce((sum, i) => sum + salvageValue(i), 0);
+  save.bag = save.bag.filter((i) => !gone.includes(i));
+  return gone.length;
+}
+
+/** Vai repetir uma fase já alcançada, por exemplo para caçar itens de um chefe. */
+export function goToStage(game: Game, stage: number): boolean {
+  const { save } = game;
+  if (stage < 1 || stage > save.maxStage || stage === save.stage) return false;
+  save.stage = stage;
+  save.pushing = false;
+  startBattle(game);
+  return true;
 }
 
 /** Coloca ou tira um herói do grupo e recomeça o combate. */

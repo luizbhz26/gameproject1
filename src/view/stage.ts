@@ -2,10 +2,12 @@
 import { Application, BitmapText, Container, Graphics, Sprite, Texture, TilingSprite } from 'pixi.js';
 import 'pixi.js/unsafe-eval';
 import { GROUND_Y, VIEW_H, VIEW_W, buildScene, type Layer, type Scene } from '../art/scenery';
+import { heroLook, itemColor, lookKey } from '../art/dress';
 import { Figure, REST, isRanged, lookFor, type Look, type Pose } from '../art/figures';
 import { BALANCE, STATUS, type Scenery, type SkillFx } from '../data';
-import { chosenPath, zoneOf, type Battle, type Game, type GameEvent, type Unit } from '../engine';
+import { zoneOf, type Battle, type Game, type GameEvent, type Unit } from '../engine';
 import { compact } from '../format';
+import { itemName, type Item } from '../gear';
 import { FogFilter, GradeFilter } from './shaders';
 import { makeTextures, pixelTexture } from './textures';
 
@@ -58,7 +60,9 @@ class Actor {
   readonly offset = Math.random() * 10;
   readonly facing: 1 | -1;
 
-  constructor(public unit: Unit, readonly look: Look, readonly key: string, tex: Textures) {
+  styled = '';
+
+  constructor(public unit: Unit, look: Look, readonly key: string, tex: Textures) {
     this.facing = unit.side === 'hero' ? 1 : -1;
     this.figure = new Figure(look, this.facing < 0);
     this.texture = pixelTexture(this.figure.draw(REST));
@@ -78,6 +82,14 @@ class Actor {
     this.flash.blendMode = 'add';
     this.glow = new Sprite({ texture: tex.glow, anchor: 0.5, tint: look.glow, blendMode: 'add' });
     this.root.addChild(this.shadow, this.mirror, this.body, this.flash, this.glow);
+  }
+
+  get look() { return this.figure.look; }
+  /** Troca a aparência sem interromper a animação. */
+  restyle(look: Look, key: string) {
+    this.figure.look = look;
+    this.styled = key;
+    this.glow.tint = look.flare ?? look.glow;
   }
 
   get ranged() { return isRanged(this.look); }
@@ -116,7 +128,7 @@ class Actor {
     const pulse = 0.85 + Math.sin(time * 9 + this.offset) * 0.1 + (this.cast >= 0 ? Math.sin(this.cast * Math.PI) * 1.6 : 0);
     this.glow.position.set((tx - this.figure.ox) * this.facing, ty - this.figure.oy);
     this.glow.scale.set(0.42 * pulse * Math.sqrt(this.look.scale));
-    this.glow.alpha = (this.ranged || this.cast >= 0 ? 0.6 : 0.22) * (1 - this.dissolve);
+    this.glow.alpha = (this.ranged || this.cast >= 0 ? 0.6 : this.look.flare !== undefined ? 0.5 : 0.22) * (1 - this.dissolve);
     this.shadow.alpha = 0.55 * (1 - this.dissolve);
   }
 
@@ -477,8 +489,8 @@ export class Stage {
         if (actor.dashTo * actor.facing < 0) actor.dashTo = 0;
         const delay = actor.ranged ? 0.46 : 0.28;
         this.impact.set(e.uid, delay);
-        if (actor.ranged) this.later(0.28, () => this.projectile(actor.tip, [target.x, target.y - target.height * 0.55], 0.18, [0xffffff, actor.look.glow], actor.look.weapon === 'bow'));
-        else this.later(delay - 0.05, () => this.slash(target.x - 3 * actor.facing, target.y - target.height * 0.5, 24 * Math.sqrt(actor.look.scale), actor.facing, 0xe8e4dc));
+        if (actor.ranged) this.later(0.28, () => this.projectile(actor.tip, [target.x, target.y - target.height * 0.55], 0.18, [0xffffff, actor.look.flare ?? actor.look.glow], actor.look.weapon === 'bow'));
+        else this.later(delay - 0.05, () => this.slash(target.x - 3 * actor.facing, target.y - target.height * 0.5, 24 * Math.sqrt(actor.look.scale), actor.facing, actor.look.flare ?? 0xe8e4dc));
       } else if (e.type === 'skill') {
         const caster = this.find(e.uid);
         if (!caster) continue;
@@ -502,6 +514,8 @@ export class Stage {
           if (e.crit) { this.freeze = 0.05; this.shake = Math.max(this.shake, 2.2); }
           if (hero) this.pain = Math.min(0.7, this.pain + (e.amount / target.unit.maxHp) * 1.5);
         });
+      } else if (e.type === 'loot') {
+        if (!e.salvaged) this.loot(e.item);
       } else if (e.type === 'heal') {
         const target = this.find(e.uid);
         // Curas miúdas (roubo de vida) não viram número, para não poluir.
@@ -547,12 +561,39 @@ export class Stage {
       actor.shownHp = 1;
       this.actors.push(actor);
     };
-    battle.heroes.forEach((u, i) => {
-      const path = chosenPath(u.hero!, save.talents[u.hero!])?.id;
-      enter(u, lookFor(u.sprite, path), `${u.sprite}:${path ?? ''}`, HERO_SLOTS[i]);
-    });
+    battle.heroes.forEach((u, i) => enter(u, heroLook(save, u.hero!), u.sprite, HERO_SLOTS[i]));
+    this.restyle();
     battle.enemies.forEach((u, i) => enter(u, lookFor(u.sprite), `e${u.uid}`, u.boss ? BOSS_SLOT : ENEMY_SLOTS[i]));
     for (const a of previous) { a.pending = 0; this.ghosts.push(a); }
+  }
+
+  /** Reflete talentos e equipamentos recém-trocados nos heróis em cena. */
+  restyle() {
+    const { save } = this.game;
+    for (const a of this.actors) {
+      if (!a.unit.hero) continue;
+      const key = lookKey(save, a.unit.hero);
+      if (a.styled !== key) a.restyle(heroLook(save, a.unit.hero), key);
+    }
+  }
+
+  /** Coluna de luz na cor da raridade sobre o último inimigo caído. */
+  private loot(item: Item) {
+    const from = this.actors.filter((a) => a.unit.side === 'enemy');
+    const actor = from[Math.floor(Math.random() * from.length)];
+    if (!actor) return;
+    const { x, y } = actor, color = itemColor(item), wide = 2 + item.rarity * 1.5;
+    this.later(0.35, () => {
+      this.effect(1.3 + item.rarity * 0.25, (g, p) => {
+        const w = wide * (1 - p) * (1 + Math.sin(p * 40) * 0.12), a = Math.min(1, p * 8) * (1 - p);
+        const h = 60 + item.rarity * 40;
+        for (let i = 0; i < 6; i++) g.rect(x - w, y - (h * (i + 1)) / 6, w * 2, h / 6).fill({ color, alpha: a * 0.7 * (1 - i / 6) });
+        g.rect(x - w * 0.35, y - h * 0.8, w * 0.7, h * 0.8).fill({ color: 0xffffff, alpha: a * 0.5 });
+      });
+      this.ring(x, y, 3, 16 + item.rarity * 7, color, 0.7);
+      this.burst(x, y - 6, 6 + item.rarity * 8, [color, 0xffffff], 70, { gravity: -30, life: 1 });
+      this.say(itemName(item), x, y - 46, color, 26 + item.rarity * 2, 14);
+    });
   }
 
   // ---------- Quadro ----------
@@ -610,6 +651,17 @@ export class Stage {
     });
 
     this.shapes.clear();
+    for (const a of this.actors) {
+      const { relic, runes, flare } = a.look;
+      if (a.unit.hp <= 0) continue;
+      if (relic?.ring) {
+        // Selo lendário no chão, girando
+        const r = 19, spin = this.time * 0.7;
+        this.shapes.ellipse(a.x, a.y, r, r * 0.3).stroke({ color: relic.color, width: 0.7, alpha: 0.7 });
+        for (let i = 0; i < 6; i++) { const v = spin + (i * Math.PI) / 3; this.shapes.rect(snap(a.x + Math.cos(v) * r) - 1, snap(a.y + Math.sin(v) * r * 0.3) - 0.5, 2, 1).fill({ color: relic.color, alpha: 0.95 }); }
+      }
+      if (runes && flare !== undefined && Math.random() < dt * 9) { const [x, y] = a.tip; this.spawn({ x: x + rand(-5, 5), y: y + rand(-5, 5), vy: rand(-22, -8), life: rand(0.4, 0.9), wobble: 8 }, flare); }
+    }
     this.effects = this.effects.filter((e) => {
       e.time += dt;
       if (e.time >= e.duration) return false;

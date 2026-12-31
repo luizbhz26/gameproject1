@@ -1,5 +1,5 @@
 // Personagens esculpidos quadro a quadro sobre um esqueleto, em vista de três quartos, virados para a direita.
-import { Pix, bayer, type Color } from './pix';
+import { Pix, bayer, mix, type Color } from './pix';
 import { Sculptor, darker, mat, type Bone, type Mat, type Pt } from './body';
 
 const STEEL = mat(0x737b8c, true), IRON = mat(0x4a4a58, true), DARK = mat(0x2f2c3a, true), RUST = mat(0x74503f, true), GOLD = mat(0xa8803c, true);
@@ -35,7 +35,17 @@ export interface Look {
   bulk: number;
   /** Curvatura das costas, em radianos. */
   hunch: number;
+  /** Olhos e aura do personagem. */
   glow: Color;
+  // Vindos dos equipamentos:
+  /** Brilho da arma, quando difere do personagem. */
+  flare?: Color;
+  runes?: boolean;
+  /** Gema no peito. */
+  gem?: Color;
+  /** Espinhos na ombreira. */
+  spikes?: boolean;
+  relic?: { color: Color; shards: number; ring: boolean };
 }
 
 const human = (look: Partial<Look>): Look => ({
@@ -167,7 +177,7 @@ export class Figure {
   private readonly art: Sculptor;
 
   /** `mirrored`: a figura será espelhada na tela, então a luz também precisa ser. */
-  constructor(readonly look: Look, mirrored = false) {
+  constructor(public look: Look, mirrored = false) {
     const s = look.scale;
     this.pix = new Pix(Math.ceil(156 * s), Math.ceil(112 * s));
     this.ox = Math.round(72 * s);
@@ -264,6 +274,28 @@ export class Figure {
     else this.weapon(hand, wa, t);
     if (look.weapon !== 'bow' && this.twoHanded) this.hand(farHand, thick, true);
     this.arm(near, hand, thick, false);
+    if (look.spikes) for (const [x, y, l] of [[-1, 2.6, 7], [-3.4, 1, 6], [1.6, 3, 5]]) {
+      const o = C(0, 0), d = C(x * 0.5, 1), base: Pt = [near[0] - 0.8 + x * 0.7, near[1] + y];
+      art.part((p) => art.tube(p, [[...base, 1.5], [base[0] + (d[0] - o[0]) * l, base[1] + (d[1] - o[1]) * l, 0.3]], look.trim));
+    }
+    if (look.relic) this.relic(C, t);
+  }
+
+  /** Fragmentos da relíquia que flutuam atrás do ombro. */
+  private relic(C: Frame, t: number) {
+    const { art } = this;
+    const { color, shards } = this.look.relic!;
+    const m = mat(color);
+    for (let i = 0; i < shards; i++) {
+      const a = t * 0.9 + (i / shards) * Math.PI * 2;
+      const [x, y] = C(-13 + Math.cos(a) * (shards > 1 ? 4.5 : 0), 17 + Math.sin(a) * (shards > 1 ? 3.5 : 0) + Math.sin(t * 2) * 1.2);
+      const k = i ? 0.65 : 1;
+      art.part((p) => {
+        art.flat(p, [[x, y + 4.6 * k], [x + 2.4 * k, y], [x, y - 4.6 * k], [x - 2.4 * k, y]], m.tones[2]);
+        art.flat(p, [[x, y + 4.6 * k], [x, y], [x - 2.4 * k, y]], m.tones[4]);
+        art.dot(p, [x, y], 0xffffff);
+      });
+    }
   }
 
   private get twoHanded() { return ['greatsword', 'axe', 'scythe'].includes(this.look.weapon); }
@@ -393,6 +425,8 @@ export class Figure {
       art.part((p) => art.panel(p, [C(-1.6, 13), C(1, 9), C(3.8, 13), C(4.6, 5), T(4.2, 4), T(0.6, 3.6), C(-0.4, 5)], cloth));
       art.part((p) => { art.line(p, C(-1.2, 12.6), C(1.2, 8.8), trim.tones[3]); art.line(p, C(1.2, 8.8), C(3.8, 12.6), trim.tones[2]); });
     }
+
+    if (look.gem !== undefined) art.part((p) => { art.blob(p, ...C(1.8, 8.6), 2.1, trim); art.dot(p, C(1.2, 9.2), look.gem!, 1.6, 1.6); });
 
     // Saiote: tecido na frente, placas nas laterais
     const sway = Math.sin(pose.time * 2.3) * 0.7 - pose.walk * 3 - (pose.attack >= 0 ? 2 : 0);
@@ -619,6 +653,12 @@ export class Figure {
     const m = look.blade;
     const pole = (from: number, to: number, r: number, k: Mat) => art.part((p) => art.tube(p, [[...P(from), r], [...P(to), r]], k));
     const wood = darker(BROWN, 0.12);
+    const flare = look.flare ?? look.glow;
+    /** Inscrições acesas ao longo da arma. */
+    const runes = (from: number, to: number, side = 0) => {
+      if (!look.runes) return;
+      for (let a = from, i = 0; a <= to; a += 3, i++) art.dot(this.pix, P(a, side + (i % 2 ? 0.7 : -0.7)), Math.sin(t * 4 - i) > 0.2 ? 0xffffff : flare, 1.2, 1.2);
+    };
     const mark = (q: Pt) => { this.tip = [art.X(q[0]), art.Y(q[1])]; };
     switch (look.weapon) {
       case 'sword':
@@ -631,7 +671,9 @@ export class Figure {
           art.flat(p, [P(3, 0), P(len, 0), P(len - 5, -w * 0.85), P(3, -w)], m.tones[1]);
           art.line(p, P(4, w), P(len - 5, w * 0.85), m.tones[4]);
           if (big) art.line(p, P(4), P(len * 0.7), m.tones[2], 1);
+          if (look.flare !== undefined) art.line(p, P(5), P(len - 7), look.flare);
         });
+        runes(7, len - 8);
         art.part((p) => art.tube(p, [[...P(2.4, -w - 3), 0.9], [...P(2.8), 1.4], [...P(2.4, w + 3), 0.9]], look.trim.metal ? look.trim : GOLD));
         art.part((p) => art.blob(p, ...P(big ? -10 : -5), 1.6, look.trim.metal ? look.trim : GOLD));
         mark(P(len - 8));
@@ -645,6 +687,8 @@ export class Figure {
         });
         art.part((p) => art.panel(p, [P(18, 1), P(17, 5), P(20.4, 9), P(23.6, 5), P(23, 1)], m));
         art.part((p) => art.tube(p, [[...P(16.5), 1.8], [...P(24.5), 1.8]], look.trim.metal ? look.trim : IRON));
+        if (look.flare !== undefined) art.line(this.pix, P(15, -9), P(26, -9), look.flare);
+        runes(14, 27, -6);
         mark(P(21, -8));
         break;
       case 'spear':
@@ -659,15 +703,17 @@ export class Figure {
           const outer: Pt[] = [], inner: Pt[] = [];
           for (let i = 0; i <= 12; i++) { const u = i / 12; outer.push(P(28 + Math.sin(u * 2.2) * 5 - u * u * 13, -u * 27)); inner.push(P(24 + Math.sin(u * 2.2) * 4 - u * u * 8.4, -u * 26.6)); }
           art.panel(p, [...outer, ...inner.slice().reverse()], m);
-          for (let i = 0; i < 12; i++) art.line(p, inner[i], inner[i + 1], m.tones[4]);
+          for (let i = 0; i < 12; i++) art.line(p, inner[i], inner[i + 1], look.flare ?? m.tones[4]);
         });
+        runes(8, 20);
         art.part((p) => art.tube(p, [[...P(22), 1.6], [...P(28), 1.8]], look.trim));
         mark(P(24, -14));
         break;
       case 'staff':
         pole(-34, 21, 1, look.blade === STEEL ? wood : look.blade);
         art.part((p) => { art.tube(p, [[...P(20), 1.2], [...P(24, 3.4), 1.1], [...P(29, 3), 0.5]], look.trim); art.tube(p, [[...P(20), 1.2], [...P(24, -3.4), 1.1], [...P(29, -3), 0.5]], look.trim); });
-        art.part((p) => { art.tube(p, [[...P(25.4), 2.2]], mat(look.glow)); art.dot(p, P(25.8, 0.4), 0xffffff, 1, 1); });
+        art.part((p) => { art.tube(p, [[...P(25.4), 2.2]], mat(flare)); art.dot(p, P(25.8, 0.4), 0xffffff, 1, 1); });
+        runes(5, 18);
         mark(P(25.4));
         break;
       case 'censer': {
@@ -676,7 +722,8 @@ export class Figure {
         const top = P(23, -6), sway = Math.sin(t * 2.4) * 2.6 - c * 3;
         const x = top[0] + sway, y = top[1] - 11;
         art.part((p) => art.line(p, top, [x, y + 3], look.trim.tones[3]));
-        art.part((p) => { art.tube(p, [[x, y + 1.6, 1.8], [x, y - 1, 3], [x, y - 3, 1.6]], look.trim); art.dot(p, [x - 1.6, y], look.glow, 3, 1); art.dot(p, [x - 0.8, y - 1.6], look.glow, 1.6, 1); });
+        art.part((p) => { art.tube(p, [[x, y + 1.6, 1.8], [x, y - 1, 3], [x, y - 3, 1.6]], look.trim); art.dot(p, [x - 1.6, y], flare, 3, 1); art.dot(p, [x - 0.8, y - 1.6], flare, 1.6, 1); });
+        runes(5, 18);
         for (let i = 0; i < 5; i++) { const u = (t * 0.5 + i / 5) % 1; art.dot(this.pix, [x + Math.sin(t * 2 + i * 2) * 2 * u, y + 4 + u * 12], WHITE.tones[u < 0.5 ? 2 : 1], 1 + (u < 0.5 ? 1 : 0), 1); }
         mark([x, y]);
         break;
@@ -686,7 +733,7 @@ export class Figure {
         for (let i = 0; i < 12; i++) {
           const u = (t * 1.5 + i / 12) % 1;
           const x = fx + Math.sin(t * 8 + i * 2.1) * (3.2 - u * 2), y = fy + u * 15;
-          this.pix.disc(art.X(x), art.Y(y), Math.max(0.6, (3.9 - u * 3.4) * look.scale), u < 0.22 ? 0xfff2b8 : u < 0.5 ? 0xffb444 : 0xd8501c);
+          this.pix.disc(art.X(x), art.Y(y), Math.max(0.6, (3.9 - u * 3.4) * look.scale), u < 0.22 ? 0xfff2b8 : u < 0.5 ? (look.flare === undefined ? 0xffb444 : mix(look.flare, 0xffffff, 0.35)) : look.flare ?? 0xd8501c);
         }
         mark([fx, fy + 4]);
         break;
@@ -706,13 +753,14 @@ export class Figure {
     const limb = (dir: number): Bone[] => Array.from({ length: 7 }, (_, i) => { const u = i / 6; return [...B(1.2 - u * u * (6 + pull * 4) + (u > 0.9 ? 1.4 : 0), dir * u * (21 - pull * 2)), 1.35 - u * 0.7] as Bone; });
     const up = limb(1), down = limb(-1);
     art.part((p) => { art.tube(p, up, look.blade); art.tube(p, down, look.blade); });
+    if (look.flare !== undefined) for (const l of [up, down]) for (const i of look.runes ? [2, 3, 4, 5] : [3, 5]) art.dot(this.pix, [l[i][0], l[i][1]], look.flare, 1.4, 1.4);
     art.part((p) => art.tube(p, [[...B(1.2, 2.4), 1.5], [...B(1.2, -2.4), 1.5]], darker(BROWN, 0.2)));
     const a: Pt = [up[6][0], up[6][1]], b: Pt = [down[6][0], down[6][1]];
     if (aiming && pull > 0.02) {
       // A corda e a mão recuam até o rosto
       const nock: Pt = [lerp(a[0], hand[0] + 1, 1), grip[1]];
       art.line(this.pix, a, nock, 0xc8c0b0); art.line(this.pix, b, nock, 0xc8c0b0);
-      art.part((p) => { art.line(p, nock, [grip[0] + 7, grip[1]], TAN.tones[4]); art.flat(p, [[grip[0] + 6, grip[1] + 1.8], [grip[0] + 11, grip[1]], [grip[0] + 6, grip[1] - 1.8]], look.glow); });
+      art.part((p) => { art.line(p, nock, [grip[0] + 7, grip[1]], TAN.tones[4]); art.flat(p, [[grip[0] + 6, grip[1] + 1.8], [grip[0] + 11, grip[1]], [grip[0] + 6, grip[1] - 1.8]], look.flare ?? look.glow); });
     } else art.line(this.pix, a, b, 0xc8c0b0);
     this.hand(grip, 0.92, true);
     this.tip = [art.X(grip[0] + 6), art.Y(grip[1])];

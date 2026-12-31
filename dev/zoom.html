@@ -2,9 +2,13 @@
 <style>body{margin:8px;background:#6a6670;color:#eee;font:12px sans-serif}canvas{image-rendering:pixelated}</style><div id="f"></div>
 <script type="module">
 import { Figure, LOOKS, REST } from '/src/art/figures.ts';
+import { dress } from '/src/art/dress.ts';
+// ?itens: cada coluna é uma raridade, de comum a lendário (zona=0..3 escolhe o conjunto do chefe).
+const full = (r, zone) => Object.fromEntries(['weapon', 'armor', 'relic'].map((slot, i) => [slot, { id: i + 1, slot, rarity: r, level: 1, plus: 0, name: r === 4 ? zone : 0, mods: {}, locked: false }]));
 const q = new URLSearchParams(location.search), z = +(q.get('z') || 5);
 const poses = { parado: REST, passoA: { ...REST, time: .1, walk: 1 }, passoB: { ...REST, time: .31, walk: 1 }, arma: { ...REST, attack: .28 }, golpe: { ...REST, attack: .47 }, magia: { ...REST, cast: .6 } };
 for (const id of q.get('ids').split(',')) { const row = document.createElement('div');
+  if (q.has('itens')) { for (let r = 0; r < 5; r++) { const c = new Figure(dress(LOOKS[id], full(r, +(q.get('zona') || 0)))).draw(poses[q.get('p') || 'parado']); c.style.width = c.width * z + 'px'; row.append(c); } document.getElementById('f').append(row); continue; }
   for (const p of (q.get('p') || Object.keys(poses).join()).split(',')) { const c = new Figure(LOOKS[id]).draw(poses[p]); c.style.width = c.width * z + 'px'; row.append(c); } document.getElementById('f').append(row); }
 document.title = 'ok';
 </script>

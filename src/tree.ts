@@ -30,7 +30,7 @@ export function openTree(game: Game, id: HeroId, changed: () => void) {
   function render(focus?: string) {
     const { save } = game;
     const talents = save.talents[id], sworn = chosenPath(id, talents), points = freePoints(save, id);
-    const stats = deriveHero(id, save.levels[id] ?? 1, talents);
+    const stats = deriveHero(id, save.levels[id] ?? 1, talents, save.gear[id]);
     const extra = (Object.keys(MOD_LABELS) as (keyof Mods)[]).filter((k) => stats.mods[k] > 0 && k !== 'hp' && k !== 'atk').map((k) => describeMods({ [k]: stats.mods[k] }));
     const scroll = box.scrollTop;
     box.innerHTML = `<div class="tree-head"><div><h2 id="tree-name">${def.name}, ${className(id, talents)}</h2><p class="lore">${(sworn ?? def).lore}</p></div>
