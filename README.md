@@ -11,7 +11,7 @@ npm test         # testes da simulação
 npm run build    # versão final em dist/
 ```
 
-Com `npm run dev` ligado, `/dev/arte.html` mostra todos os personagens, `/dev/arte.html?cenas&ciclo=2` os cenários, `/dev/efeitos.html` os efeitos, `/dev/som.html` toca cada som e `/dev/zoom.html?ids=knight,bossKing` as poses ampliadas (com `&itens`, um herói em cada raridade).
+Com `npm run dev` ligado, `/dev/arte.html` mostra todos os personagens, `/dev/arte.html?cenas&ciclo=2` os cenários, `/dev/efeitos.html` os efeitos, `/dev/som.html` toca cada som, `/dev/zoom.html` amplia personagens e `/dev/custo.html` mede quanto cada um custa e `/dev/zoom.html?ids=knight,bossKing` as poses ampliadas (com `&itens`, um herói em cada raridade).
 
 ## Renascimento
 
@@ -28,7 +28,7 @@ Depois de derrotar Azgaroth (fase 40), o grupo pode renascer: fase, níveis, cin
 | `src/describe.ts` | Gera os textos das habilidades a partir dos dados. |
 | `src/save.ts` | Leitura e validação do save. |
 | `src/art/` | Pixel art gerada por código: rasterizador (`pix`), volumes e luz (`body`), personagens (`figures`, `looks`, `rig`, `heads`, `arms`, `wear`), aparência dos equipamentos (`dress`), ícones (`icons`) e cenários (`scenery`, `pieces`, `backdrops`). |
-| `src/view/` | Palco em PixiJS: paralaxe e animação (`stage`), vida do cenário (`ambience`), efeitos de combate (`effects`, `ink`), névoa e chuva (`shaders`), luz e acabamento (`light`), letras (`letters`). |
+| `src/view/` | Palco em PixiJS: paralaxe e animação (`stage`), vida do cenário (`ambience`), efeitos de combate (`effects`, `ink`), névoa e chuva (`shaders`), luz e acabamento (`light`), letras (`letters`). Em `src/art`, `body` traz os materiais e texturas, `variants` sorteia a aparência de cada inimigo comum. |
 | `src/audio/` | Som gerado por código: amostras calculadas (`samples`), partitura (`score`), músicos em Web Audio (`band`), volumes e cena sonora (`sound`). |
 | `src/main.ts`, `src/tree.ts`, `src/arsenal.ts`, `src/codex.ts`, `src/mixer.ts` | Interface em HTML: fichas, talentos, arsenal, escolha de fase e avisos. |
 

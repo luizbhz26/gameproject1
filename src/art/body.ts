@@ -1,8 +1,37 @@
 // Ferramentas para esculpir personagens: volumes com luz, separados por contorno interno.
 import { Pix, mix, pack, type Color } from './pix';
 
+/** Textura de um material, presa ao membro: acompanha o movimento em vez de escorrer por ele. */
+export type Tex = 'mail' | 'worn' | 'weave' | 'leather' | 'fur' | 'skin' | 'scales' | 'bark' | 'bone';
 /** Material: cinco tons, da sombra ao brilho. Metal reflete com mais contraste. */
-export interface Mat { tones: readonly Color[]; metal: boolean }
+export interface Mat { tones: readonly Color[]; metal: boolean; tex?: Tex }
+
+const dressed = new WeakMap<Mat, Map<Tex, Mat>>();
+/** O mesmo material com outra textura. */
+export function as(m: Mat, tex: Tex): Mat {
+  let known = dressed.get(m);
+  if (!known) dressed.set(m, known = new Map());
+  let out = known.get(tex);
+  if (!out) known.set(tex, out = { ...m, tex });
+  return out;
+}
+
+// Ruído em tabela, para consultar a cada pixel.
+const NOISE = Uint8Array.from({ length: 4096 }, (_, i) => { const v = Math.sin((i & 63) * 127.1 + (i >> 6) * 311.7) * 43758.5453; return (v - Math.floor(v)) * 256; });
+const noise = (x: number, y: number) => NOISE[((y & 63) << 6) | (x & 63)];
+
+/** Quanto clarear ou escurecer, em meios-tons. `a` corre ao longo da peça e `c` a atravessa, em pixels. */
+const GRAIN: Record<Tex, (a: number, c: number) => number> = {
+  mail: (a, c) => (a & 1 ? -1 : ((c + (a & 2 ? 1 : 0)) & 1 ? 1 : -2)),
+  worn: (a, c) => { const n = noise((a + c) >> 1, a - c); return n < 13 ? -2 : n > 243 ? 1 : 0; },
+  weave: (a, c) => { const patch = noise(a >> 2, c >> 2); return patch < 44 && (a + c) & 1 ? -1 : patch > 226 && (a - c) % 3 === 0 ? 1 : 0; },
+  leather: (a, c) => { const n = noise(a, c); return n < 26 ? -1 : n > 246 ? 1 : noise(a >> 2, (c >> 2) + 9) < 40 ? -1 : 0; },
+  fur: (a, c) => { const n = noise((a + (c & 1) * 2) >> 2, c + 5); return n < 74 ? -1 : n > 196 ? 1 : 0; },
+  skin: (a, c) => { const n = noise((a >> 1) + 17, c >> 1); return n < 20 ? -1 : n > 246 ? 1 : 0; },
+  scales: (a, c) => { const row = a >> 1, u = (c + (row & 1) * 2) & 3; return a & 1 ? (u === 0 ? -2 : 0) : u === 2 ? 1 : 0; },
+  bark: (a, c) => { const n = noise(a >> 2, c + 31); return n < 70 ? -2 : n > 214 ? 1 : 0; },
+  bone: (a, c) => { const n = noise(a >> 1, c + 40); return n < 24 ? -2 : 0; },
+};
 
 export const mat = (base: Color, metal = false, shadow: Color = 0x100c20, light: Color = 0xffe8c4): Mat => ({
   tones: [mix(base, shadow, 0.72), mix(base, shadow, 0.42), base, mix(base, light, metal ? 0.36 : 0.24), mix(base, light, metal ? 0.76 : 0.46)],
@@ -20,10 +49,10 @@ export function darker(m: Mat, amount = 0.32): Mat {
 }
 
 const inks = new WeakMap<readonly Color[], Uint32Array>();
-/** Tons já no formato do quadro. */
+/** Nove degraus, com um meio-tom entre cada par, já no formato do quadro. */
 function inkOf(m: Mat): Uint32Array {
   let ink = inks.get(m.tones);
-  if (!ink) inks.set(m.tones, ink = Uint32Array.from(m.tones, (t) => pack(t)));
+  if (!ink) inks.set(m.tones, ink = Uint32Array.from({ length: 9 }, (_, i) => pack(i & 1 ? mix(m.tones[i >> 1], m.tones[(i >> 1) + 1], 0.5) : m.tones[i >> 1])));
   return ink;
 }
 
@@ -38,6 +67,10 @@ export class Sculptor {
   private readonly box = new Int32Array(4);
   private readonly all = new Int32Array(4);
   private pts = new Float64Array(64);
+  /** Comprimento acumulado até cada ponto do tubo. */
+  private readonly run = new Float64Array(64);
+  /** Direção de cada segmento e o inverso do seu comprimento ao quadrado. */
+  private readonly axis = new Float64Array(192);
 
   /** `sun` diz de que lado vem a luz: -1 esquerda, 1 direita. */
   constructor(readonly main: Pix, readonly ox: number, readonly oy: number, readonly s: number, public sun = -1) {
@@ -58,22 +91,22 @@ export class Sculptor {
     this.reset(all);
   }
 
-  /** Índice do tom conforme a normal da superfície. */
+  /** Degrau da rampa, de 0 a 8, conforme a normal da superfície. */
   private shade(metal: boolean, nx: number, ny: number): number {
     const l = nx * 0.54 * this.sun + ny * 0.72 + Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny)) * 0.4;
     if (metal) {
-      if (l > 0.88) return 4;
-      if (l > 0.63) return 3;
-      if (l > 0.22) return 2;
+      if (l > 0.72) return l > 0.93 ? 8 : l > 0.85 ? 7 : 6;
+      if (l > 0.22) return l > 0.55 ? 5 : l > 0.34 ? 4 : 3;
       // Luz rebatida do chão na borda inferior
-      return ny < -0.74 ? 2 : l > -0.22 ? 1 : 0;
+      return ny < -0.74 ? 4 : l > -0.08 ? 2 : l > -0.34 ? 1 : 0;
     }
-    return l > 0.78 ? 3 : l > 0.26 ? 2 : l > -0.24 ? 1 : 0;
+    return l > 0.52 ? (l > 0.88 ? 7 : l > 0.7 ? 6 : 5) : l > 0.18 ? 4 : l > -0.02 ? 3 : l > -0.28 ? 2 : l > -0.6 ? 1 : 0;
   }
 
   /**
    * Pinta uma parte do corpo por cima do que já existe e escurece o contorno ao redor dela:
-   * pouco do lado da luz, muito do lado da sombra. É o que deixa cada membro legível contra o tronco.
+   * pouco do lado da luz, muito do lado da sombra, onde a peça ainda projeta uma penumbra.
+   * É o que deixa cada membro legível contra o tronco.
    */
   part(draw: (p: Pix) => void) {
     const { scratch, main, box, sun } = this;
@@ -81,17 +114,18 @@ export class Sculptor {
     this.reset(box);
     draw(scratch);
     if (box[2] < 0) return;
-    const x0 = Math.max(1, box[0] - 1), y0 = Math.max(1, box[1] - 1), x1 = Math.min(w - 2, box[2] + 1), y1 = Math.min(h - 2, box[3] + 1);
+    const x0 = Math.max(2, box[0] - 2), y0 = Math.max(2, box[1] - 1), x1 = Math.min(w - 3, box[2] + 2), y1 = Math.min(h - 3, box[3] + 2);
     const a = scratch.data, b = main.data;
     for (let y = y0; y <= y1; y++) for (let i = y * w + x0, end = y * w + x1; i <= end; i++) {
       const v = a[i];
       if (v) b[i] = v;
       else if (b[i]) {
-        if (a[i + sun] || a[i - w]) b[i] = dim(b[i], 84);
-        else if (a[i - sun] || a[i + w]) b[i] = dim(b[i], 134);
+        if (a[i + sun] || a[i - w]) b[i] = dim(b[i], 140);
+        else if (a[i - sun] || a[i + w]) b[i] = dim(b[i], 84);
+        else if (a[i - w - w] || a[i - w + sun]) b[i] = dim(b[i], 56);
       }
     }
-    for (let y = Math.max(0, y0 - 1); y <= Math.min(h - 1, y1 + 1); y++) a.fill(0, y * w + Math.max(0, x0 - 1), y * w + Math.min(w, x1 + 2));
+    for (let y = Math.max(0, y0 - 1); y <= Math.min(h - 1, y1 + 1); y++) a.fill(0, y * w + Math.max(0, x0 - 2), y * w + Math.min(w, x1 + 3));
   }
 
   /** Registra a área pintada, em pixels do quadro. */
@@ -107,7 +141,7 @@ export class Sculptor {
 
   /** Volume orgânico que passa pelos pontos, com raio variável: coxa, panturrilha, braço, cauda. */
   tube(p: Pix, bones: readonly Bone[], m: Mat) {
-    const { s } = this, { w, h, data } = p, ink = inkOf(m), metal = m.metal;
+    const { s } = this, { w, h, data } = p, ink = inkOf(m), metal = m.metal, grain = m.tex && GRAIN[m.tex];
     let n = bones.length;
     if (this.pts.length < (n + 1) * 3) this.pts = new Float64Array((n + 1) * 6);
     const q = this.pts;
@@ -121,8 +155,12 @@ export class Sculptor {
       if (y + r > maxY) maxY = y + r;
     }
     this.grow(minX, minY, 1); this.grow(maxX, maxY, 1);
-    if (n === 1) { q[3] = q[0]; q[4] = q[1]; q[5] = q[2]; n = 2; }
-    const last = (n - 1) * 3;
+    const run = this.run;
+    run[0] = 0;
+    for (let i = 1; i < n; i++) run[i] = run[i - 1] + Math.hypot(q[i * 3] - q[i * 3 - 3], q[i * 3 + 1] - q[i * 3 - 2]);
+    if (n === 1) { run[1] = 0; q[3] = q[0]; q[4] = q[1]; q[5] = q[2]; n = 2; }
+    const last = (n - 1) * 3, axis = this.axis;
+    for (let i = 0; i < last; i += 3) { const dx = q[i + 3] - q[i], dy = q[i + 4] - q[i + 1]; axis[i] = dx; axis[i + 1] = dy; axis[i + 2] = 1 / (dx * dx + dy * dy || 1); }
     minX = Math.max(0, minX); maxX = Math.min(w - 1, maxX);
     for (let y = Math.max(0, Math.floor(minY)), end = Math.min(h - 1, maxY); y <= end; y++) {
       // Só o trecho da linha que algum segmento pode tocar: membros diagonais têm muito vazio em volta.
@@ -140,15 +178,25 @@ export class Sculptor {
       }
       from = Math.floor(Math.max(from, minX)); to = Math.min(to, maxX);
       for (let x = from; x <= to; x++) {
-        let best = 1.0001, nx = 0, ny = 0;
+        let best = 1.0001, seg = -1, along = 0, bx = 0, by = 0, br = 1;
         for (let i = 0; i < last; i += 3) {
-          const ax = q[i], ay = q[i + 1], ar = q[i + 2], dx = q[i + 3] - ax, dy = q[i + 4] - ay;
-          let t = ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1);
+          const k = i / 3, px = x - q[i], py = y - q[i + 1], dx = axis[k * 3], dy = axis[k * 3 + 1];
+          let t = (px * dx + py * dy) * axis[k * 3 + 2];
           t = t < 0 ? 0 : t > 1 ? 1 : t;
-          const r = ar + (q[i + 5] - ar) * t + 0.15, ex = x - ax - dx * t, ey = y - ay - dy * t, d = (ex * ex + ey * ey) / (r * r);
-          if (d < best) { best = d; nx = ex / r; ny = -ey / r; }
+          const r = q[i + 2] + (q[i + 5] - q[i + 2]) * t + 0.15, ex = px - dx * t, ey = py - dy * t, d = (ex * ex + ey * ey) / (r * r);
+          if (d < best) { best = d; bx = ex; by = ey; br = r; seg = k; along = t; }
         }
-        if (best <= 1) data[y * w + x] = ink[this.shade(metal, nx, ny)];
+        if (seg < 0 || best > 1) continue;
+        const nx = bx / br, ny = -by / br;
+        let tone = this.shade(metal, nx, ny);
+        if (grain) {
+          // Num ponto só não há eixo: vale a posição na bola.
+          const l = run[seg + 1] - run[seg];
+          const u = l > 0.5 ? run[seg] + l * along : by, v = l > 0.5 ? (by * axis[seg * 3] - bx * axis[seg * 3 + 1]) / l : bx;
+          tone += grain((u + 32) | 0, (v + 32) | 0);
+          tone = tone < 0 ? 0 : tone > 8 ? 8 : tone;
+        }
+        data[y * w + x] = ink[tone];
       }
     }
   }
@@ -157,7 +205,7 @@ export class Sculptor {
 
   /** Placa ou tecido de contorno livre, com curvatura de cilindro. `fold` acrescenta dobras. */
   panel(p: Pix, points: readonly Pt[], m: Mat, fold?: (x: number, y: number) => number) {
-    const n = points.length * 2, flat = new Array<number>(n), ink = inkOf(m), { data, w } = p;
+    const n = points.length * 2, flat = new Array<number>(n), ink = inkOf(m), grain = m.tex && GRAIN[m.tex], { data, w } = p;
     let top = Infinity, bottom = -Infinity, left = Infinity, right = -Infinity;
     for (let i = 0; i < n; i += 2) {
       const px = flat[i] = this.X(points[i >> 1][0]), py = flat[i + 1] = this.Y(points[i >> 1][1]);
@@ -169,7 +217,9 @@ export class Sculptor {
       const ny = (0.5 - (y - top) / height) * 0.95, k = to > from ? 1.84 / (to - from) : 0;
       for (let x = from; x <= to; x++) {
         const nx = k ? (x - from) * k - 0.92 : 0;
-        data[y * w + x] = ink[fold ? this.shade(m.metal, nx * 0.45 + fold((x - ox) / s, (oy - y) / s) * 0.8, ny * 0.7) : this.shade(m.metal, nx, ny)];
+        let tone = fold ? this.shade(m.metal, nx * 0.45 + fold((x - ox) / s, (oy - y) / s) * 0.8, ny * 0.7) : this.shade(m.metal, nx, ny);
+        if (grain) tone = Math.max(0, Math.min(8, tone + grain(Math.floor(y - top), Math.floor(x - left))));
+        data[y * w + x] = ink[tone];
       }
     });
   }

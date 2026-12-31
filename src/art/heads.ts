@@ -1,6 +1,6 @@
 // Cabeças: elmos, capuzes, máscaras e rostos. Origem no centro do crânio, olhando para a direita.
 import { mix, type Pix } from './pix';
-import { darker, mat, type Bone, type Mat } from './body';
+import { as, darker, mat, type Bone, type Mat } from './body';
 import { ASH, BONE, BROWN, CRIMSON, GOLD, GREY, IRON, MOSS, RUST, STONE, TAN, VOID, WHITE, type Head } from './looks';
 import { bell, candle, fire, frame, horn, lerp, metalOf, strand, type Frame, type Kit } from './rig';
 
@@ -14,6 +14,7 @@ export function eyes(k: Kit, p: Pix, H: Frame, y: number, x1 = 1, x2 = 4) {
     art.dot(p, H(x1, y), 0xfff6d8, 1, 1); art.dot(p, H(x2, y), 0xfff6d8, 0.8, 1);
     return;
   }
+  if ((k.t + (glow % 7)) % 4.7 < 0.11) return; // pisca
   art.dot(p, H(x1, y), glow, 1.3, 1);
   art.dot(p, H(x2, y), glow, 0.9, 1);
 }
@@ -245,10 +246,12 @@ const DRAW: Record<Head, (k: Kit, H: Frame) => void> = {
   },
   crown(k, H) {
     const { art, look } = k, s = Math.sin(k.t * 1.8) * 0.6 + k.lag * 0.4;
-    art.part((p) => { for (let i = 0; i < 6; i++) art.line(p, H(-5 + i, 2), H(-9.4 + i * 1.5 - s, -13 - (i % 2) * 3), GREY.tones[i % 2 ? 4 : 2], 1.2); });
+    art.part((p) => { for (let i = 0; i < 6; i++) art.line(p, H(-5.4 + i * 0.7, 2), H(-10.4 + i * 1.1 - s, -12 - (i % 2) * 3), GREY.tones[i % 2 ? 4 : 2], 1.2); });
     if (k.rage) for (const x of [-4, 0, 4]) { const [fx, fy] = H(x, 5); fire(k, fx, fy, 14 * k.rage, look.glow, 6); }
     face(k, H, true);
-    // Barba rala
+    // Barba que desce até o peito, presa por um anel
+    art.part((p) => art.panel(p, [H(-0.4, -4.4), H(4.8, -4.6), H(4.2 - s * 0.3, -7.4), H(2.4 - s * 0.6, -11), H(1.4 - s * 0.8, -13.4), H(0.4 - s * 0.6, -10.6), H(-0.8, -7.4)], as(GREY, 'fur'), (x, y) => Math.sin(x * 1.6 + y * 0.2) * 0.8));
+    art.part((p) => art.tube(p, [[...H(0.8 - s * 0.7, -10.8), 0.9], [...H(2.6 - s * 0.7, -10.8), 0.9]], look.trim));
     art.part((p) => { for (let i = 0; i < 4; i++) art.line(p, H(0.6 + i * 1.1, -5), H(0.2 + i * 0.9 - s * 0.6, -11 + Math.abs(i - 1.5) * 1.6), GREY.tones[i % 2 ? 3 : 2]); });
     for (let i = 0; i < 5; i++) { const x = -5 + i * 2.5; art.part((p) => art.panel(p, [H(x - 1.3, 4), H(x + 1.3, 4), H(x + (i - 2) * 0.7, i === 1 ? 8.4 : i % 2 ? 14 : 11.6)], look.trim)); }
     art.part((p) => { art.panel(p, [H(-6.2, 5.8), H(6, 5.6), H(6, 2.8), H(-6.2, 3)], look.trim); art.dot(p, H(2.4, 5), look.glow, 1.5, 1.5); for (const x of [-4.6, -1, 5]) art.dot(p, H(x, 4.6), CRIMSON.tones[4], 1, 1); });
@@ -384,7 +387,7 @@ export function drawHead(k: Kit, H: Frame, b: number) {
   const { art, look } = k;
   DRAW[look.head](k, H);
   // Gorjal
-  if (look.armor === 'plate' && look.head !== 'judge') art.part((p) => art.tube(p, [[...H(lerp(-4, -4.4, b - 1), -7.6), 1.6], [...H(3.6 * b, -8), 1.5]], look.body));
+  if (look.armor === 'plate' && look.head !== 'judge' && look.head !== 'crown') art.part((p) => art.tube(p, [[...H(lerp(-4, -4.4, b - 1), -7.6), 1.6], [...H(3.6 * b, -8), 1.5]], look.body));
 }
 
 /** Auréola raiada; na fúria ela se parte. */

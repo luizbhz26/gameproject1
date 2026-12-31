@@ -2,9 +2,11 @@
 <style>body{margin:8px;background:#6a6670;color:#eee;font:12px sans-serif}canvas{image-rendering:pixelated}#f>div{white-space:nowrap}</style><div id="f"></div>
 <script type="module">
 import { Figure, LOOKS, REST } from '/src/art/figures.ts';
+import { vary } from '/src/art/variants.ts';
 import { dress } from '/src/art/dress.ts';
 // ?ids=a,b&p=parado,golpe&z=5 · fundo=14101c · junto=20 (pixels de folga cortados de cada lado) · vivo (anima)
 // ?itens: cada coluna é uma raridade, de comum a lendário (zona=0..3 escolhe o conjunto do chefe).
+// ?varia=6: seis exemplares de cada inimigo comum.
 const full = (r, zone) => Object.fromEntries(['weapon', 'armor', 'relic'].map((slot, i) => [slot, { id: i + 1, slot, rarity: r, level: 1, plus: 0, name: r === 4 ? zone : 0, mods: {}, locked: false }]));
 const q = new URLSearchParams(location.search), z = +(q.get('z') || 5), tight = +(q.get('junto') || 0);
 if (q.has('fundo')) document.body.style.background = '#' + q.get('fundo');
@@ -24,6 +26,7 @@ for (const id of ids) {
     row.append(c); live.push([f, poses[name]]);
   };
   if (q.has('itens')) for (let r = 0; r < 5; r++) add(dress(LOOKS[id], full(r, +(q.get('zona') || 0))), names[0]);
+  else if (q.has('varia')) for (let i = 0; i < +q.get('varia'); i++) add(vary(id, LOOKS[id], i * 0.137 + 0.01), names[0]);
   else for (const p of names) add(LOOKS[id], p);
   document.getElementById('f').append(row);
 }

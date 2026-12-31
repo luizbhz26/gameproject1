@@ -3,6 +3,7 @@ import { Application, BitmapText, Container, Sprite, Texture, TilingSprite } fro
 import 'pixi.js/unsafe-eval';
 import { GROUND_Y, VIEW_H, VIEW_W, buildScene, type Layer, type Scene } from '../art/scenery';
 import { heroLook, itemColor, lookKey } from '../art/dress';
+import { vary } from '../art/variants';
 import { Figure, REST, isRanged, lookFor, type Look, type Pose } from '../art/figures';
 import { mix } from '../art/pix';
 import { BALANCE, ELITES, STATUS, type Scenery, type SkillFx, type StatusKind, type Trigger } from '../data';
@@ -35,9 +36,9 @@ interface Floating {
   push: number;
 }
 
-/** Os elites são um pouco maiores que os comuns. */
+/** Cada inimigo comum nasce diferente; os elites são um pouco maiores. */
 const lookOf = (u: Unit): Look => {
-  const look = lookFor(u.sprite);
+  const look = vary(u.sprite, lookFor(u.sprite), Math.random());
   return u.elite ? { ...look, scale: look.scale * (u.elite === 'colossal' ? 1.2 : 1.08) } : look;
 };
 

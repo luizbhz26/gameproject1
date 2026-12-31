@@ -1,0 +1,13 @@
+<!doctype html><meta charset="utf-8"><title>Custo</title><pre id="o"></pre>
+<script type="module">
+// Milissegundos para desenhar cada personagem, em caminhada e golpe.
+import { Figure, LOOKS, REST } from '/src/art/figures.ts';
+const rows = [];
+for (const [id, look] of Object.entries(LOOKS)) {
+  const f = new Figure(look), run = (n) => { const s = performance.now(); for (let i = 0; i < n; i++) f.draw({ ...REST, time: i / 60, walk: i % 2, attack: i % 3 ? -1 : 0.45 }); return (performance.now() - s) / n; };
+  run(60); rows.push([id, run(120)]);
+}
+const mean = rows.reduce((a, r) => a + r[1], 0) / rows.length;
+document.getElementById('o').textContent = `média ${mean.toFixed(3)}\n` + rows.sort((a, b) => b[1] - a[1]).map(([i, v]) => `${v.toFixed(3)} ${i}`).join('\n');
+document.title = 'ok';
+</script>

@@ -1,8 +1,8 @@
 // Personagens esculpidos quadro a quadro sobre um esqueleto, em vista de três quartos, virados para a direita.
 // Os trajes moram em `looks.ts` (dados), `heads.ts`, `arms.ts` e `wear.ts`; aqui ficam a pose e o corpo.
 import { Pix, bayer, type Color } from './pix';
-import { Sculptor, darker, mat, type Bone, type Mat, type Pt } from './body';
-import { BONE, BROWN, DEMON, GOLD, IRON, MOSS, SKIN, VOID, type Look } from './looks';
+import { Sculptor, as, darker, mat, type Bone, type Mat, type Pt } from './body';
+import { ASH, BONE, BROWN, DEMON, GOLD, IRON, MOSS, SKIN, VOID, type Look } from './looks';
 import { IDLE, bow, castKeys, shield, strikeKeys, twoHanded, weapon } from './arms';
 import { drawHead } from './heads';
 import { chain, clamp, ease, fire, frame, joint, keys, lerp, reach, strand, type Frame, type Joints, type Kit } from './rig';
@@ -182,6 +182,11 @@ export class Figure {
     if (look.weapon === 'bow') { tip = bow(k, farHand, hand, pose.attack, pose.cast); this.hand(farHand, 0.92, true); }
     else tip = weapon(k, hand, wa);
     this.tip = [art.X(tip[0]), art.Y(tip[1])];
+    // Um brilho corre pelo fio de vez em quando
+    if (look.blade.metal && GLEAM.has(look.weapon)) {
+      const u = (t * 0.27) % 1 / 0.12;
+      if (u < 1) { const q: Pt = [lerp(hand[0], tip[0], 0.25 + u), lerp(hand[1], tip[1], 0.25 + u)]; art.dot(this.pix, q, 0xffffff, 1.4, 1.4); if (u > 0.3 && u < 0.8) { art.dot(this.pix, [q[0] - 2, q[1]], look.blade.tones[4], 5 / look.scale, 0.6); art.dot(this.pix, [q[0], q[1] + 2], look.blade.tones[4], 0.6, 5 / look.scale); } }
+    }
     if (twoHanded(look.weapon)) this.hand(farHand, thick, true);
     this.arm(k, near, hand, thick, false, C);
     if (look.spikes) for (const [x, y, l] of [[-1, 2.6, 7], [-3.4, 1, 6], [1.6, 3, 5]]) {
@@ -253,7 +258,7 @@ export class Figure {
     const at = reach(hip, ankle, 28.6);
     const knee = joint(hip, at, 14.6, 14.2, -1);
     const plate = look.armor === 'plate', flesh = look.armor === 'flesh';
-    const thigh = shade(flesh ? look.cloth : plate ? darker(look.body, 0.25) : look.trim === GOLD || look.robe ? look.body : darker(look.body, 0.3));
+    const thigh = shade(flesh ? look.cloth : plate ? as(darker(look.body, 0.3), 'mail') : look.trim === GOLD || look.robe ? look.body : darker(look.body, 0.3));
     const boot = shade(plate ? look.body : flesh ? look.skin === SKIN ? BROWN : look.body : look.trim.metal ? BROWN : darker(look.trim, 0.2));
     const mid = (a: Pt, c: Pt, u: number): Pt => [lerp(a[0], c[0], u), lerp(a[1], c[1], u)];
 
@@ -266,14 +271,30 @@ export class Figure {
       const F = frame(at, -foot.pitch);
       art.tube(p, [[...F(-1.2, -1.7), 1.8], [...F(1.6, -1.6), 1.9], [...F(5.4 + k, -2.3), 1.15]], boot);
     });
+    const F = frame(at, -foot.pitch);
+    if (monstrous(look)) {
+      // Garras no lugar dos dedos e um esporão no calcanhar
+      art.part((p) => { for (const x of [3.4, 5.2, 7]) art.tube(p, [[...F(x, -1.7), 1.1], [...F(x + 2.6, -3.2), 0.3]], shade(BONE)); });
+      art.part((p) => art.tube(p, [[...F(-1.6, 0.4), 1], [...F(-4.6, 1.6), 0.3]], shade(BONE)));
+    } else if (plate) {
+      // Escarpe em lâminas
+      art.part((p) => { for (const x of [1.4, 3.6]) art.line(p, F(x, 0), F(x + 0.6, -3), boot.tones[0]); });
+    } else art.line(art.main, F(-2.4, -3.4), F(5 + k, -3.4), boot.tones[0]);
     if (plate) {
       art.part((p) => { art.blob(p, knee[0] + 0.7, knee[1], 2.9 * k, shade(look.body)); art.dot(p, [knee[0] + 0.4, knee[1] + 0.6], shade(look.trim).tones[3]); });
+      // Asa da joelheira, quina da canela e punho da greva
+      art.part((p) => art.panel(p, [[knee[0] - 1.4, knee[1] + 2 * k], [knee[0] - 5 * k, knee[1] + 0.8], [knee[0] - 1.4, knee[1] - 1.8 * k]], shade(look.trim)));
+      const q = mid(knee, at, 0.24), e = mid(knee, at, 0.86);
+      art.line(art.main, [q[0] + 1.4 * k, q[1]], [e[0] + 0.9 * k, e[1]], shade(look.body).tones[4]);
+      art.part((p) => art.line(p, [e[0] - 2.2 * k, e[1] + 0.4], [e[0] + 2.2 * k, e[1] + 0.2], shade(look.trim).tones[2]));
       const a = mid(hip, knee, 0.25), c = mid(hip, knee, 0.72);
       art.part((p) => art.tube(p, [[a[0] + 0.8, a[1], 3.5 * k], [c[0] + 0.7, c[1], 2.9 * k]], shade(look.body)));
     } else if (!flesh) {
       // Barra dobrada da bota
       const c = mid(knee, at, 0.16);
       art.part((p) => art.tube(p, [[c[0] - 1.8, c[1], 1.7 * k], [c[0] + 1.6, c[1] - 0.3, 1.6 * k]], shade(look.trim)));
+      // Correias com fivela
+      for (const u of [0.46, 0.7]) { const q = mid(knee, at, u); art.part((p) => { art.line(p, [q[0] - 2.8 * k, q[1] + 0.4], [q[0] + 1.9 * k, q[1] - 0.2], boot.tones[0]); art.dot(p, [q[0] + 0.4, q[1]], shade(GOLD).tones[3]); }); }
     } else {
       for (const u of [0.35, 0.55, 0.75]) { const c = mid(knee, at, u); art.part((p) => art.line(p, [c[0] - 2.6, c[1] + 0.5], [c[0] + 2.2, c[1] - 0.4], shade(look.trim).tones[2])); }
     }
@@ -286,7 +307,7 @@ export class Figure {
     const elbow = joint(shoulder, hand, 10.6, 10.4, 1);
     const mid = (a: Pt, c: Pt, u: number): Pt => [lerp(a[0], c[0], u), lerp(a[1], c[1], u)];
     const plate = look.armor === 'plate', cloth = look.armor === 'cloth', flesh = look.armor === 'flesh';
-    const upper = shade(plate ? darker(look.body, 0.25) : look.body);
+    const upper = shade(plate ? as(darker(look.body, 0.3), 'mail') : look.body);
     const lower = shade(flesh ? look.body : plate ? look.body : cloth ? look.body : look.trim);
 
     art.part((p) => art.tube(p, [[...shoulder, 3.5 * k], [...mid(shoulder, elbow, 0.5), 3.1 * k], [...elbow, 2.2 * k]], upper));
@@ -298,6 +319,15 @@ export class Figure {
     } else {
       art.part((p) => art.tube(p, [[...elbow, 2.2 * k], [...mid(elbow, hand, 0.35), 2.75 * k], [...hand, 1.7 * k]], lower));
       if (!flesh) { const w = mid(elbow, hand, 0.72); art.part((p) => art.tube(p, [[...w, 2.5 * k], [...mid(elbow, hand, 0.82), 2.3 * k]], shade(plate ? look.trim : darker(look.trim, 0.25)))); }
+      else {
+        // Bíceps e tendão, ou ataduras no punho
+        const u = mid(shoulder, elbow, 0.55), w = mid(elbow, hand, 0.8), v = mid(elbow, hand, 0.55);
+        art.line(art.main, [u[0] - 1.6 * k, u[1] - 1.4], [u[0] + 0.8 * k, u[1] - 2.2], upper.tones[1]);
+        if (!monstrous(look)) art.part((p) => art.tube(p, [[...v, 2.5 * k], [...w, 2.2 * k]], shade(as(WRAP, 'fur'))));
+        else art.part((p) => art.tube(p, [[...elbow, 1.5], [elbow[0] - 4.4, elbow[1] - 1.6, 0.3]], shade(BONE)));
+      }
+      // Cotoveleira
+      if (plate) art.part((p) => { art.blob(p, elbow[0], elbow[1], 2.7 * k, shade(look.body)); art.dot(p, [elbow[0] - 0.3, elbow[1] + 0.3], shade(look.trim).tones[3], 1.2, 1.2); });
     }
     this.hand(hand, k, behind);
 
@@ -327,8 +357,9 @@ export class Figure {
     const { body, cloth, trim, armor } = look;
     const w = b;
     // Abdômen e quadril
-    art.part((p) => art.panel(p, [T(-4.9 * w, -2), T(-4.3 * w, 4), C(-4 * w, 1), C(4 * w, 1), T(4.2 * w, 4), T(4.8 * w, -2)], armor === 'plate' ? darker(body, 0.35) : armor === 'flesh' ? body : darker(body, 0.12)));
+    art.part((p) => art.panel(p, [T(-4.9 * w, -2), T(-4.3 * w, 4), C(-4 * w, 1), C(4 * w, 1), T(4.2 * w, 4), T(4.8 * w, -2)], armor === 'plate' ? as(darker(body, 0.35), 'mail') : armor === 'flesh' ? body : darker(body, 0.12)));
     if (armor === 'flesh') for (const y of [0.4, 3.2]) art.part((p) => art.line(p, T(-1.4, y + 2), T(3.2, y + 2), body.tones[1]));
+    if (armor === 'flesh') art.line(art.main, T(1.4, 1.4), C(1, 1), body.tones[1]);
 
     // Caixa torácica: ombros largos, cintura estreita
     const chest: Pt[] = [C(-4.4 * w, 0), C(-6.4 * w, 5), C(-6.8 * w, 10), C(-3.6 * w, 13), C(3 * w, 13.2), C(6 * w, 10.4), C(6 * w, 5), C(4.2 * w, 0)];
@@ -338,12 +369,19 @@ export class Figure {
       // Quilha do peitoral, frisos e lâminas do abdômen
       art.part((p) => { art.line(p, C(1.6, 12), C(2, 1.4), body.tones[4]); art.line(p, C(2.6, 12), C(3, 1.4), body.tones[1]); });
       art.part((p) => { art.line(p, C(-5 * w, 12.2), C(1.4, 10.4), trim.tones[3]); art.line(p, C(1.4, 10.4), C(5 * w, 12), trim.tones[2]); });
+      // Gravura e rebites
+      art.part((p) => {
+        for (const [x, y] of [[-5 * w, 9.4], [-4.6 * w, 6.6], [-3.8 * w, 3.8], [4.8 * w, 8.6]]) art.dot(p, C(x, y), body.tones[4]);
+        art.line(p, C(-3.6 * w, 9), C(-1, 7.4), body.tones[1]); art.line(p, C(-1, 7.4), C(-3.2 * w, 5.4), body.tones[1]);
+      });
       for (const y of [4.6, 2.2]) art.part((p) => art.tube(p, [[...T(-3.8 * w, y), 1.3], [...T(3.6 * w, y), 1.3]], body));
     } else if (armor === 'flesh') {
       // Peitorais e correias cruzadas
       art.part((p) => art.tube(p, [[...C(-3.6 * w, 7.8), 3 * w], [...C(-0.6, 7.2), 2.6 * w]], body));
       art.part((p) => art.tube(p, [[...C(2.6, 7.4), 2.4 * w], [...C(4.2 * w, 8), 2.2 * w]], body));
       if (!look.props?.length || look.body === SKIN) art.part((p) => { art.line(p, C(-5 * w, 12), C(4.6 * w, 1), cloth.tones[1], 1.8); });
+      // Cicatriz costurada
+      art.part((p) => { const a = C(-4.6 * w, 5.4), e = C(-1, 3); art.line(p, a, e, body.tones[0]); for (const u of [0.2, 0.5, 0.8]) art.dot(p, [lerp(a[0], e[0], u), lerp(a[1], e[1], u) + 0.6], body.tones[4], 1, 1); });
     } else if (armor === 'leather') {
       art.part((p) => { art.line(p, C(-5 * w, 11), C(4 * w, 0.6), trim.tones[2], 1.7); art.dot(p, C(-0.4, 5.8), GOLD.tones[4]); });
       for (let i = 0; i < 4; i++) art.part((p) => art.line(p, C(1.6, 11 - i * 2.6), C(3.6, 10.4 - i * 2.6), body.tones[0]));
@@ -364,7 +402,12 @@ export class Figure {
       }
     }
     art.part((p) => { art.tube(p, [[...T(-4.8 * w, 1.3), 1.5], [...T(4.7 * w, 1.3), 1.5]], darker(trim.metal && armor !== 'plate' ? trim : BROWN, 0.1)); });
-    art.part((p) => { art.blob(p, ...T(1.8, 1.3), 1.9, GOLD); });
+    art.part((p) => { art.blob(p, ...T(1.8, 1.3), 1.9, GOLD); art.dot(p, T(1.8, 1.4), GOLD.tones[0]); });
+    if (armor === 'leather') {
+      // Bolsa no quadril e ponta solta do cinto
+      art.part((p) => { art.tube(p, [[...T(-3.4 * w, -1.6), 2.1], [...T(-3.2 * w, -3), 2.2]], darker(BROWN, 0.05)); art.line(p, T(-5.2 * w, -1), T(-1.4 * w, -1.2), BROWN.tones[4]); art.dot(p, T(-3.2 * w, -2), GOLD.tones[4]); });
+      art.part((p) => art.line(p, T(3, 0.4), [T(3.2, 0)[0] + sway * 0.5, T(0, -5.4)[1]], darker(BROWN, 0.1).tones[3], 1.2));
+    }
   }
 
   private robe(T: Frame, pelvis: Pt, feet: Foot[], bent: Pt | null, k: Kit, b: number) {
@@ -424,6 +467,12 @@ export class Figure {
     const fold = (x: number, y: number) => Math.sin((x + (y - 40) * 0.12) * 0.8 + Math.sin(t * 2) * 0.4);
     const shape = [...l, ...hem, ...r.slice().reverse()].map(rest), m = darker(look.cloth, 0.12);
     art.part((p) => art.panel(p, shape, m, fold));
+    // Forro à sombra junto ao corpo, faixa bordada e rasgos
+    const across = (u: number, v: number): Pt => { const i = Math.min(n - 1, Math.floor(v * n)), f = v * n - i, q: Pt = [lerp(l[i][0], l[i + 1][0], f), lerp(l[i][1], l[i + 1][1], f)], e: Pt = [lerp(r[i][0], r[i + 1][0], f), lerp(r[i][1], r[i + 1][1], f)]; return rest([lerp(q[0], e[0], u), lerp(q[1], e[1], u)]); };
+    if (look.trim.metal && look.cape > 0.55) {
+      art.part((p) => { for (let i = 0; i < 6; i++) { art.line(p, across(i / 6, 0.86), across((i + 1) / 6, 0.86), look.trim.tones[2]); art.dot(p, across((i + 0.5) / 6, 0.8), look.trim.tones[i % 2 ? 3 : 1]); } });
+      if (look.scale > 1.5) for (const v of [0.34, 0.5, 0.66]) art.part((p) => { const q = across(0.3, v); art.line(p, [q[0], q[1] + 2.4], [q[0], q[1] - 2.4], look.trim.tones[2]); art.line(p, [q[0] - 1.8, q[1]], [q[0] + 1.8, q[1]], look.trim.tones[2]); art.dot(p, q, look.trim.tones[4]); });
+    } else for (const [u, v] of [[0.3, 0.62], [0.55, 0.8], [0.2, 0.86]]) { const q = across(u, v); art.part((p) => { art.dot(p, q, m.tones[0], 1.2, 2.6); }); }
     // Debrum na borda de fora e brasa na barra rasgada
     if (look.trim.metal) art.part((p) => { for (let i = 0; i < n; i++) art.line(p, rest([l[i][0] + 0.8, l[i][1]]), rest([l[i + 1][0] + 0.8, l[i + 1][1]]), look.trim.tones[2]); });
     if (rage) for (const i of [1, 4, 7]) { const [x, y] = rest(hem[i]); fire(k, x, y, 10 * rage, look.glow, 5); }
@@ -463,6 +512,16 @@ export class Figure {
       // Asas do abismo: nervuras em brasa
       if (!feathers && (look.scale > 1.5 || rage)) for (const e of tips.slice(0, 4)) art.line(this.pix, [lerp(elbow[0], e[0], 0.25), lerp(elbow[1], e[1], 0.25)], [lerp(elbow[0], e[0], back ? 0.6 : 0.9), lerp(elbow[1], e[1], back ? 0.6 : 0.9)], look.glow, 1 + rage * 0.5);
       if (!back && rage && !feathers) for (const e of tips.slice(0, 3)) fire(kit, e[0], e[1], 11 * rage, look.glow, 4);
+      // Olhos que se abrem entre as penas, cada um no seu tempo
+      if (feathers && !back) for (const [i, [u, d]] of ([[0.2, 7], [0.42, 12], [0.6, 6], [0.78, 13], [0.95, 7]] as const).entries()) {
+        const at: Pt = u < 0.5 ? [lerp(root[0], elbow[0], u * 2), lerp(root[1], elbow[1], u * 2) - d] : [lerp(elbow[0], tips[0][0] + 10, u * 2 - 1), lerp(elbow[1], tips[0][1], u * 2 - 1) - d];
+        const open = Math.max(rage, clamp(Math.sin(t * 0.7 + i * 1.7) * 3 + 1.4)) * 1.7;
+        art.part((p) => {
+          if (open < 0.3) { art.line(p, [at[0] - 2.4, at[1]], [at[0] + 2.4, at[1]], look.body.tones[0]); return; }
+          art.panel(p, [[at[0] - 3, at[1]], [at[0], at[1] + open + 0.6], [at[0] + 3, at[1]], [at[0], at[1] - open - 0.3]], EYE);
+          art.dot(p, [at[0] - 0.2, at[1] + open * 0.7], rage ? 0xe04438 : look.glow, 1.6, open * 1.3); art.dot(p, [at[0] + 0.2, at[1] + open * 0.4], VOID, 0.8, open * 0.8);
+        });
+      }
       if (!feathers) art.part((p) => art.tube(p, [[...elbow, 1.2], [elbow[0] + 1, elbow[1] + 5, 0.4]], BONE));
     }
   }
@@ -527,6 +586,8 @@ export class Figure {
       for (const [x, y, r] of [[-0.05, 5, 3.4], [0.22, 6.4, 4.4], [0.5, 6, 3.6], [0.76, 7.4, 4]]) { const q: Pt = [lerp(rump[0], chest[0], x), lerp(rump[1], chest[1], x) + y], swell = r + Math.sin(t * 2.2 + x * 9) * 0.35; art.part((p) => { art.blob(p, q[0], q[1], swell, look.cloth); art.dot(p, [q[0] - 1, q[1] + 1], look.glow, 1.8, 1.8); art.dot(p, [q[0] + 1.2, q[1] - 0.6], look.glow); }); }
       for (const [x, l] of [[0.1, 9], [0.4, 12], [0.7, 8], [0.95, 13]]) strand(kit, [lerp(rump[0], chest[0], x), lerp(rump[1], chest[1], x) - 3], l, 1, MOSS, x * 9);
     }
+    // Tufos de pelo no peito e na garupa
+    if (!has('sacs')) for (const [i, [x, y]] of ([[-6, -4], [-2, -6], [2, -6.6], [5.6, -5]] as const).entries()) art.part((p) => art.tube(p, [[chest[0] + x, chest[1] + y + 2, 1.7], [chest[0] + x - 2 - kit.lag * 0.4 - walk * 1.6, chest[1] + y - 3.4 - (i % 2), 0.4]], m));
     // Crista de espinhos
     if (!has('sacs') && !has('mane')) for (let i = 0; i < 8; i++) {
       const u = i / 7;
@@ -567,5 +628,10 @@ export class Figure {
     this.tip = [art.X(S(8, -1)[0]), art.Y(S(8, -1)[1])];
   }
 }
+
+/** Pele de demônio ou de cinza: garras no lugar de botas e ataduras. */
+const monstrous = (look: Look) => look.armor === 'flesh' && (look.body === DEMON || look.body === ASH);
+const GLEAM = new Set(['sword', 'greatsword', 'broken', 'cleaver']);
+const WRAP = mat(0x9a8c78), EYE = mat(0xe8dccc);
 
 interface Foot { x: number; y: number; pitch: number }

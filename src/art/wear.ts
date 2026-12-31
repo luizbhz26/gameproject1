@@ -1,6 +1,6 @@
 // Adereços e ombreiras, por camada: atrás do corpo, sobre o tronco, em volta do pescoço (`mid`) e por cima de tudo.
 import { mix, type Color } from './pix';
-import { darker, mat, type Bone, type Mat, type Pt } from './body';
+import { as, darker, mat, type Bone, type Mat, type Pt } from './body';
 import { BLACK, BONE, BROWN, DARK, GOLD, GREY, IRON, MOSS, RUST, STONE, TAN, VOID, WHITE, WOOD, type Prop, type Shoulder } from './looks';
 import { candle, chain, feather, fire, frame, horn, lantern, leather, lerp, metalOf, skull, strand, type Joints, type Kit } from './rig';
 import { halo } from './heads';
@@ -376,9 +376,68 @@ const PROPS: Record<Prop, Piece> = {
     far(k, { H }) { for (let i = 0; i < 3; i++) feather(k, H(2, 4), 1.9 - i * 0.24, 13 - i * 2.6, 1.7, darker(WHITE, 0.35)); },
     top(k, { H }) { for (let i = 0; i < 4; i++) feather(k, H(-3.4, 1 + i * 0.6), 2.9 - i * 0.32, 8 + i * 2, 1.8, i % 2 ? WHITE : darker(WHITE, 0.1)); k.art.part((p) => k.art.blob(p, ...H(-3, 1), 1.8, GOLD)); },
   },
+  // ---------- Marcas dos chefes ----------
+  /** Buraco no peito do rei: costelas em volta de uma brasa que ainda pulsa. */
+  wound: {
+    body(k, { C }) {
+      const { art, look, rage } = k, beat = Math.max(0, Math.sin(k.t * 2.6)) ** 3, [x, y] = C(1.2, 3.8);
+      art.part((p) => art.flat(p, [C(-2.6, 5.4), C(-1.6, 7.6), C(0.6, 7), C(2.4, 8.4), C(4.4, 6.6), C(4.8, 2.8), C(3.4, -0.2), C(1.2, 0.6), C(-1, -0.8), C(-2.2, 2)], VOID));
+      art.orb(x, y, 2.6 + beat * 0.7 + rage, mix(look.glow, 0x300808, 0.45)); art.orb(x, y, 1.6 + beat * 0.6 + rage, look.glow); art.orb(x, y, 0.7 + beat * 0.4, 0xffe8b0);
+      art.part((p) => { for (const h of [6.4, 4.2, 2]) { art.tube(p, [[...C(-2.6, h), 0.6], [...C(-0.4, h - 1), 0.5]], BONE); art.tube(p, [[...C(4.8, h - 0.4), 0.6], [...C(2.8, h - 1.2), 0.5]], BONE); } });
+    },
+  },
+  /** Espadas e lança que nunca foram arrancadas das costas. */
+  impaled: {
+    back(k, { C }) {
+      const { art } = k, w = Math.sin(k.t * 1.5) * 0.02;
+      for (const [i, [x, y, a, l]] of ([[-3, 4, 2.75, 24], [-4, 9, 2.35, 28], [-1, 12, 1.95, 23]] as const).entries()) {
+        const s = C(x, y), c = Math.cos(a + w), n = Math.sin(a + w), P = (d: number, e = 0): Pt => [s[0] + c * d - n * e, s[1] + n * d + c * e], m = i === 1 ? RUST : IRON;
+        art.part((p) => { art.flat(p, [P(0, 1.5), P(l - 8, 1.7), P(l - 8, 0), P(0, 0)], m.tones[3]); art.flat(p, [P(0, 0), P(l - 8, 0), P(l - 8, -1.7), P(0, -1.5)], m.tones[1]); });
+        art.part((p) => { art.tube(p, [[...P(l - 7, -4), 0.9], [...P(l - 8, 0), 1.3], [...P(l - 7, 4), 0.9]], i === 1 ? GOLD : IRON); art.tube(p, [[...P(l - 7), 0.9], [...P(l - 1), 0.9]], BROWN); art.blob(p, ...P(l), 1.5, i === 1 ? GOLD : IRON); });
+        // Farrapo amarrado ao cabo
+        if (i !== 1) strand(k, P(l - 5), 9, 1.1, k.look.cloth, i * 2);
+      }
+    },
+  },
+  /** Lanternas penduradas nos galhos; em cada uma, um par de olhos. */
+  lanterns: {
+    back(k, { C }) {
+      for (const [i, [x, y, l]] of ([[-17, 36, 6], [-27, 22, 7], [7, 34, 5]] as const).entries()) {
+        const at = C(x, y), sway = Math.sin(k.t * 1.5 + i * 2) * 1.2 - k.lag * 0.6, e: Pt = [at[0] + sway, at[1] - l];
+        k.art.part((p) => k.art.line(p, at, e, WOOD.tones[1]));
+        lantern(k, e[0], e[1], 1.05);
+        if ((k.t + i * 1.3) % 3.4 > 0.15) { k.art.dot(k.pix, [e[0] - 1, e[1] - 2.6], VOID, 0.8, 1.4); k.art.dot(k.pix, [e[0] + 0.8, e[1] - 2.6], VOID, 0.8, 1.4); }
+      }
+    },
+  },
+  /** Bocarra no ventre do Senhor do Abismo. */
+  maw: {
+    body(k, { T }) {
+      const { art, look, rage } = k, open = 1.5 + Math.sin(k.t * 1.5) * 0.5 + rage * 1.4, b = look.bulk, n = 6;
+      const up: Pt[] = [], low: Pt[] = [];
+      for (let i = 0; i <= n; i++) { const u = i / n * 2 - 1, h = (1 - u * u) * open; up.push(T(0.8 + u * 4 * b, 5 + h)); low.push(T(0.8 + u * 4 * b, 5 - h * 1.2)); }
+      art.part((p) => art.flat(p, [...up, ...low.slice().reverse()], mix(look.glow, 0x400800, 0.35)));
+      const [x, y] = T(0.8, 4.8);
+      art.orb(x, y, open * 0.8, look.glow); art.orb(x, y, open * 0.4, 0xfff0b0);
+      art.part((p) => { for (let i = 1; i < n; i++) { art.tube(p, [[...up[i], 0.8], [up[i][0] + 0.2, up[i][1] - open * 0.9, 0.2]], BONE); art.tube(p, [[low[i][0] + 0.6, low[i][1], 0.8], [low[i][0] + 0.6, low[i][1] + open * 0.8, 0.2]], BONE); } });
+    },
+  },
+
+  // ---------- Miudezas que distinguem um inimigo do outro ----------
+  bandage: {
+    body(k, { C, T }) { const b = k.look.bulk; for (const [y, d] of [[2, 1.2], [4.4, -1], [6.6, 1]]) k.art.part((p) => k.art.tube(p, [[...C(-5 * b, y), 1], [...C(5 * b, y + d), 1]], WRAP)); k.art.dot(k.pix, C(1.4, 4.6), 0x7a1a20, 2.4, 1.8); strand(k, T(-4 * b, 4), 7, 0.9, WRAP, 1); },
+  },
+  moss: {
+    mid(k, { near, C }) { const { art } = k, b = k.look.bulk; art.part((p) => { art.tube(p, [[near[0] - 3, near[1] + 1.6, 1.8], [near[0] + 1, near[1] + 3.4, 1.6]], MOSS); art.tube(p, [[...C(1, 11), 1.4], [...C(4 * b, 9.6), 1.2]], MOSS); }); strand(k, [near[0] - 3, near[1] + 1], 8, 1, MOSS, 2); },
+  },
+  pouch: {
+    body(k, { T }) { const { art } = k, b = k.look.bulk, [x, y] = T(3.6 * b, -0.6); art.part((p) => { art.tube(p, [[x, y - 1, 1.9], [x, y - 2.6, 2.1]], TAN); art.line(p, [x - 1.8, y - 0.8], [x + 1.8, y - 0.8], TAN.tones[0]); }); art.part((p) => { art.line(p, [x - 4, y], [x - 5, y - 8], IRON.tones[3], 1.2); art.line(p, [x - 5.4, y - 1.6], [x - 3, y - 1.4], GOLD.tones[3]); }); },
+  },
   // Só para feras (ver `figures.ts`).
   collar: {}, sacs: {}, mane: {},
 };
+
+const WRAP = as(mat(0x9a8c78), 'fur');
 
 export function wear(k: Kit, j: Joints, layer: keyof Piece) {
   for (const name of k.look.props ?? []) PROPS[name][layer]?.(k, j);
