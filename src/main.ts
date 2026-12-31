@@ -29,6 +29,7 @@ let buyAmount = 1;
 
 const banners: { html: string; death: boolean }[] = [];
 let bannerBusy = false;
+let bannerTimer = 0;
 
 function drawSlots(card: Card, id: HeroId) {
   SLOTS.forEach((slot, i) => {
@@ -59,7 +60,7 @@ function nextBanner() {
   el.className = '';
   void el.offsetWidth; // reinicia a animação
   el.className = next.death ? 'show death' : 'show';
-  setTimeout(nextBanner, 2600);
+  bannerTimer = window.setTimeout(nextBanner, 2600);
 }
 
 function note(title: string, text: string, actions: [string, (() => void) | null][]) {
@@ -267,7 +268,10 @@ function askRebirth() {
       shownBattle = game.battle;
       shownPhase = game.battle.phase;
       shownZone = zoneOf(1).zone.name;
+      // O renascimento passa à frente de qualquer aviso da vida anterior.
       banners.length = 0;
+      clearTimeout(bannerTimer);
+      bannerBusy = false;
       const dawn = $('dawn');
       dawn.className = '';
       void dawn.offsetWidth;
