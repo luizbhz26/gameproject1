@@ -2,6 +2,7 @@ import './style.css';
 import { hasBetter, itemFace, openArsenal, openStages, refreshArsenal } from './arsenal';
 import { heroLook, lookKey } from './art/dress';
 import { drawPortrait } from './art/portrait';
+import { portraitScene } from './art/scenery';
 import { DANGERS, openCodex } from './codex';
 import { BALANCE, HEROES, HERO_IDS, MAX_PARTY, STAGES_PER_ZONE, type HeroId } from './data';
 import {
@@ -114,7 +115,7 @@ function refreshPortrait(card: Card, id: HeroId) {
   const key = lookKey(game.save, id);
   if (card.portrait === key) return;
   card.portrait = key;
-  drawPortrait(card.root.querySelector('canvas')!, heroLook(game.save, id));
+  drawPortrait(card.root.querySelector('canvas')!, heroLook(game.save, id), portraitScene(id));
 }
 
 function setText(el: HTMLElement, text: string) { if (el.textContent !== text) el.textContent = text; }

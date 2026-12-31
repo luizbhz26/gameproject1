@@ -2,6 +2,7 @@
 import { heroLook } from './art/dress';
 import { lookFor, type Look } from './art/figures';
 import { drawPortrait } from './art/portrait';
+import { portraitScene, zoneBackdrop } from './art/scenery';
 import { BALANCE, ELITES, ENEMIES, HEROES, HERO_IDS, STAGES_PER_ZONE, ZONES, type EnemyId, type HeroId, type Skill } from './data';
 import { describeMods, describeSkill, describeTrigger } from './describe';
 import { className, type Game } from './engine';
@@ -100,4 +101,8 @@ export function openCodex(game: Game, hero?: HeroId) {
   box().scrollTop = 0;
 }
 
-function backdropFor(_tab: Tab, _id: string): HTMLCanvasElement | undefined { return undefined; }
+function backdropFor(tab: Tab, id: string): HTMLCanvasElement {
+  if (tab === 'heroes') return portraitScene(id as HeroId);
+  const zone = ZONES.find((z) => z.boss.sprite === id || z.heavy === id || z.enemies.includes(id as EnemyId))!;
+  return zoneBackdrop(zone.scenery);
+}
