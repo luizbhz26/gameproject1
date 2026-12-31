@@ -29,6 +29,7 @@ Depois de derrotar Azgaroth (fase 40), o grupo pode renascer: fase, níveis, cin
 | `src/save.ts` | Leitura e validação do save. |
 | `src/art/` | Pixel art gerada por código: rasterizador (`pix`), volumes e luz (`body`), personagens (`figures`, `looks`, `rig`, `heads`, `arms`, `wear`), aparência dos equipamentos (`dress`), ícones (`icons`) e cenários (`scenery`, `pieces`, `backdrops`). |
 | `src/view/` | Palco em PixiJS: paralaxe e animação (`stage`), vida do cenário (`ambience`), efeitos de combate (`effects`, `ink`), névoa e cor (`shaders`). |
-| `src/main.ts`, `src/tree.ts`, `src/arsenal.ts`, `src/codex.ts` | Interface em HTML: fichas, talentos, arsenal, escolha de fase e avisos. |
+| `src/audio/` | Som gerado por código: amostras calculadas (`samples`), partitura (`score`), músicos em Web Audio (`band`), volumes e cena sonora (`sound`). |
+| `src/main.ts`, `src/tree.ts`, `src/arsenal.ts`, `src/codex.ts`, `src/mixer.ts` | Interface em HTML: fichas, talentos, arsenal, escolha de fase e avisos. |
 
 `PACE=1 npm test` imprime a fase alcançada e as derrotas por zona de um jogador ativo ao longo de 2 horas, útil ao mexer no balanceamento.

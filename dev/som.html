@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8"><title>Som</title>
+<style>body { background: #161217; color: #e6ddd0; font: 16px sans-serif; } button { margin: 3px; padding: 8px; }</style>
+<h2>Temas</h2><div id="themes"></div><h2>Lugares</h2><div id="places"></div><h2>Efeitos</h2><div id="sfx"></div>
+<script type="module">
+  // Bancada de som: ouvir cada peça sozinha, ou gravar um tema com window.record(tema, compasso, segundos, fúria).
+  import { Hall, Player, toBuffer } from '/src/audio/band.ts';
+  import { RATE, SFX_NAMES, makePlace, makeSfx, variants } from '/src/audio/samples.ts';
+  import { THEMES, isBoss } from '/src/audio/score.ts';
+  let ctx, hall, player, loop;
+  const live = () => { ctx ??= new AudioContext(); hall ??= new Hall(ctx, ctx.destination); return ctx; };
+  const button = (box, name, run) => { const b = document.createElement('button'); b.textContent = name; b.onclick = run; document.getElementById(box).append(b); };
+  const start = (id, rage) => { live(); player?.close(); player = new Player(hall, ctx.destination, hall.input, id, ctx.currentTime + 0.1, 8); player.rage = rage; };
+  setInterval(() => player?.play(ctx.currentTime + 1), 200);
+  for (const id of Object.keys(THEMES)) { button('themes', id, () => start(id, false)); if (isBoss(id)) button('themes', `${id} em fúria`, () => start(id, true)); }
+  const sound = (data, looped) => { live(); loop?.stop(); const s = ctx.createBufferSource(); s.buffer = toBuffer(ctx, data); s.loop = looped; s.connect(ctx.destination); s.start(); loop = looped ? s : null; };
+  for (const p of ['ramparts', 'swamp', 'cathedral', 'abyss', 'fire']) button('places', p, () => sound(makePlace(p), true));
+  for (const n of SFX_NAMES) button('sfx', n, () => sound(makeSfx(n, Math.floor(Math.random() * variants(n))), false));
+  window.record = async (id, bar, seconds, rage) => {
+    const off = new OfflineAudioContext(2, seconds * RATE, RATE), h = new Hall(off, off.destination), p = new Player(h, off.destination, h.input, id, 0.05, bar);
+    p.rage = rage; p.play(seconds);
+    const b = await off.startRendering();
+    return [b.getChannelData(0), b.getChannelData(1)];
+  };
+  window.lab = { makePlace, makeSfx, SFX_NAMES, variants, RATE };
+</script>

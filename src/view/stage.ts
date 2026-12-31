@@ -7,8 +7,10 @@ import { Figure, REST, isRanged, lookFor, type Look, type Pose } from '../art/fi
 import { mix } from '../art/pix';
 import { BALANCE, ELITES, STATUS, type Scenery, type SkillFx, type StatusKind, type Trigger } from '../data';
 import { zoneOf, type Battle, type Game, type GameEvent, type Unit } from '../engine';
+import { castOf, hitOf, type SfxName } from '../audio/samples';
+import type { Cue } from '../audio/sound';
 import { compact } from '../format';
-import { itemName, type Item } from '../gear';
+import { LEGENDARY, itemName, type Item } from '../gear';
 import { Ambience } from './ambience';
 import { Effects, FX, SCALE, clamp, paletteOf, pick, rand, smooth, snap, type Caster, type Palette, type Particle } from './effects';
 import { AuraFilter, Ink } from './ink';
@@ -553,6 +555,10 @@ export class Stage {
 
   private find(uid: number) { return this.actors.find((a) => a.unit.uid === uid); }
 
+  /** Quem ouve a cena: cada som sai no instante e do lado em que a imagem acontece. */
+  onCue?: (cue: Cue) => void;
+  private cue(name: SfxName, x = VIEW_W / 2, gain = 1, rate = 1) { this.onCue?.({ name, pan: (x / VIEW_W - 0.5) * 1.3, gain, rate }); }
+
   handle(events: GameEvent[]) {
     this.sync();
     for (const e of events) {
@@ -582,13 +588,18 @@ export class Stage {
     const delay = actor.ranged ? 0.46 : 0.28;
     this.impact.set(uid, delay);
     const at = (): [number, number] => [target.x, target.y - target.height * 0.55];
+    const { boss } = actor.unit, force = boss ? 1 : actor.unit.side === 'hero' ? 0.6 : 0.45, rate = boss ? 0.72 : actor.unit.elite === 'colossal' ? 0.82 : 1;
     if (actor.ranged) {
       const { weapon, glow, flare } = actor.look, color = flare ?? glow;
       const kind: SkillFx = weapon === 'flame' ? 'fire' : weapon === 'censer' ? 'holy' : weapon === 'bow' ? 'arrow' : ((color >> 8) & 255) > (color & 255) ? 'poison' : 'dark';
       const pal = flare !== undefined ? paletteOf(flare) : kind === 'fire' || kind === 'arrow' ? FX[kind] : paletteOf(glow);
+      fx.later(0.28, () => { if (kind === 'arrow') this.cue('bow', actor.x, force, rate); });
+      fx.later(delay, () => this.cue(kind === 'arrow' ? 'pierce' : 'magic', target.x, force, rate));
       fx.later(0.28, () => { if (kind === 'arrow') fx.shoot(actor.tip, at(), 0.18, pal, false); else fx.orb(kind, actor.tip, at(), 0.18, pal, 3.6 * actor.size); });
       fx.later(delay, () => fx.hit(kind === 'arrow' ? 'pierce' : 'magic', ...at(), dir, pal, target.size));
-    } else fx.later(delay, () => {
+    } else fx.later(delay - 0.14, () => this.cue(actor.blow === 'heavy' ? 'heave' : 'swing', actor.x, force * 0.6, rate));
+    if (!actor.ranged) fx.later(delay, () => {
+      this.cue(actor.blow, target.x, force, rate);
       fx.hit(actor.blow, ...at(), dir, actor.palette, Math.max(actor.size, target.size * 0.9));
       if (target.look.armor === 'flesh' || target.look.kind === 'beast' || target.unit.hero) fx.bleed(...at(), target.y, dir, 5);
       if (actor.unit.boss) this.shake = Math.max(this.shake, 2.4);
@@ -616,6 +627,11 @@ export class Stage {
     }
     this.impact.set(e.uid, delay);
     if (e.proc) fx.reaction(caster, pal);
+    // Reações soam ao fundo; habilidades de chefe, mais graves.
+    const loud = e.proc && !grand ? 0.3 : caster.unit.side === 'hero' ? 0.75 : 0.65, deep = caster.unit.boss ? 0.76 : ultimate ? 0.86 : 1;
+    if (!e.proc) this.cue(castOf(kind), caster.x, loud * 0.8, deep);
+    if (foes.length && !wrath) fx.later(delay, () => this.cue(hitOf(kind), foes[0].x, loud, deep));
+    if (ultimate) fx.later(delay, () => this.cue('ultimate', caster.x, 0.85));
     if (ultimate) fx.ultimate(kind, caster, foes, delay);
 
     foes.forEach((t, i) => {
@@ -635,6 +651,7 @@ export class Stage {
 
     const has = (what: string) => skill.effects.some((x) => x.do === what && (!('to' in x) || ['self', 'allies', 'hurt'].includes(x.to)));
     const gifts = { shield: has('shield'), heal: has('heal') || has('cleanse'), buff: has('status') || has('rush') };
+    if (!wrath && (gifts.shield || gifts.heal)) fx.later(delay, () => this.cue(gifts.heal ? 'heal' : 'ward', caster.x, loud * 0.8, deep));
     if ((gifts.shield || gifts.heal || gifts.buff) && !wrath) for (const t of targets) {
       if (t.unit.side === caster.unit.side && !t.downed) fx.later(delay, () => fx.bless(kind, t, gifts, level));
     }
@@ -667,6 +684,7 @@ export class Stage {
       if (e.crit) {
         const from = this.find(e.from);
         fx.hit(from && !from.ranged ? from.blow : 'pierce', target.x, target.y - target.height * 0.52, -target.facing, FX.holy, target.size, true);
+        this.cue('crit', target.x, hero ? 0.4 : 0.55);
         this.stop(0.05);
         this.shake = Math.max(this.shake, 1.6);
         this.kick = -target.facing * 2;
@@ -689,6 +707,7 @@ export class Stage {
     boss.attack = -1;
     boss.cast = 0;
     if (!this.calm) this.slow = 0.6;
+    this.cue('roar', boss.x);
     this.fx.wrath(boss, paletteOf(boss.look.glow));
   }
 
@@ -699,6 +718,7 @@ export class Stage {
     const delay = 0.95;
     actor.downed = this.time + delay;
     actor.fallen = true;
+    this.fx.later(0.3, () => this.cue('revive', actor.x, 0.9));
     this.fx.later(0.3, () => this.fx.revive('holy', actor, delay - 0.3));
     this.fx.later(delay, () => { actor.fallen = false; actor.downed = 0; actor.bar = actor.unit.hp / actor.unit.maxHp; });
   }
@@ -769,6 +789,7 @@ export class Stage {
     if (!actor) return;
     const { x, y } = actor, color = itemColor(item);
     this.fx.later(0.35, () => {
+      this.cue(item.rarity >= LEGENDARY ? 'legend' : item.rarity >= 2 ? 'rare' : 'loot', x, 0.7);
       this.fx.loot(x, y, color, item.rarity);
       this.say(itemName(item), x, y - 50, color, 25 + item.rarity * 2, { key: 'loot', rise: 12, life: 1.5 });
     });
@@ -786,11 +807,13 @@ export class Stage {
 
     // Marcha: o mundo anda e os inimigos chegam junto com o chão.
     const total = BALANCE.marchSeconds * 0.94;
+    const stride = (t: number) => 1 - clamp(t / total);
     const place = (t: number) => { const u = clamp(t / total); return MARCH * (1 - (1 - u) ** 1.7); };
     const before = place(this.march);
     this.march += dt;
     const moved = place(this.march) - before;
     this.scroll += moved;
+    if (stride(this.march) > 0.12 && Math.floor(this.march / 0.29) !== Math.floor((this.march - dt) / 0.29)) this.cue('step', 170, 0.55 * stride(this.march));
     const ahead = MARCH - place(this.march);
     const pace = clamp(moved / dt / 75);
     this.veil += ((ahead > 25 ? 1 : 0) - this.veil) * Math.min(1, dt * 4);
@@ -836,8 +859,8 @@ export class Stage {
     const boss = this.actors.find((a) => a.unit.boss);
     if (!this.arrived && ahead < 4) {
       this.arrived = true;
-      if (boss) fx.arrive(boss, paletteOf(boss.look.glow));
-    } else if (boss && !this.arrived && Math.floor(this.march / 0.42) !== Math.floor((this.march - dt) / 0.42)) this.shake = Math.max(this.shake, 1.6);
+      if (boss) { this.cue('arrive', boss.x); fx.arrive(boss, paletteOf(boss.look.glow)); }
+    } else if (boss && !this.arrived && Math.floor(this.march / 0.42) !== Math.floor((this.march - dt) / 0.42)) { this.shake = Math.max(this.shake, 1.6); this.cue('quake', VIEW_W, 0.7); }
 
     fx.flush(this.app.renderer);
     this.drawBars(ahead < 60);
@@ -863,10 +886,12 @@ export class Stage {
     a.fallen = true;
     a.attack = a.cast = -1;
     if (a.unit.boss) {
+      this.cue('downfall', a.x);
       if (!this.calm) this.slow = 0.5;
       fx.downfall(a, paletteOf(a.look.glow));
       return;
     }
+    this.cue('ash', a.x, a.unit.side === 'hero' ? 0.85 : 0.6, a.unit.side === 'hero' ? 0.8 : 1);
     fx.decal('ash', a.x, a.y + 1, 0.75 * a.size, 7, 0.7);
     fx.light(a.x, a.y - a.height * 0.5, 50, a.look.glow, 0.5, 0.5);
     fx.burst(a.x, a.y - a.height * 0.55, 8, [a.look.glow, 0xffffff], 60, { gravity: -30, life: 0.8 });

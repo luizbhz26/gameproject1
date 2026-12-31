@@ -3,6 +3,10 @@ import { hasBetter, itemFace, openArsenal, openStages, refreshArsenal } from './
 import { heroLook, lookKey } from './art/dress';
 import { drawPortrait } from './art/portrait';
 import { portraitScene } from './art/scenery';
+import type { SfxName } from './audio/samples';
+import { Sound } from './audio/sound';
+import type { ThemeId } from './audio/score';
+import { openMixer, speaker } from './mixer';
 import { DANGERS, openCodex } from './codex';
 import { HEROES, HERO_IDS, MAX_PARTY, STAGES_PER_ZONE, type HeroId } from './data';
 import {
@@ -22,6 +26,7 @@ import { Stage } from './view/stage';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const game: Game = createGame(loadSave(Date.now()));
+const sound = new Sound();
 let stage: Stage | null = null;
 let buyAmount = 1;
 
@@ -194,9 +199,28 @@ let shownZone = '';
 let bellRung = game.save.maxStage >= REBIRTH_STAGE;
 let shownDanger: (typeof DANGERS)[number] | null = null;
 
+/** A música segue a zona, o chefe da vez e a fogueira do Legado. */
+function setMood() {
+  const { battle, save } = game, { zone, cycle } = zoneOf(save.stage);
+  const boss = (battle.phase === 'march' || battle.phase === 'fight') && battle.enemies.find((e) => e.boss);
+  if ($<HTMLDialogElement>('shrine').open) { sound.setScene('fire', 'fire'); return; }
+  // A cada ciclo, o mesmo tema desce um semitom.
+  sound.setScene(boss ? boss.sprite as ThemeId : zone.scenery, zone.scenery, -((cycle - 1) % 4), !!boss && boss.triggers.some((t) => t.spent && t.trigger.on === 'half'));
+}
+
+/** O som de cada botão; os que não estão aqui dão só um toque seco. */
+const CLICKS: Record<string, SfxName> = { learn: 'learn', respec: 'salvage', 'g-on': 'wear', 'g-off': 'wear', 'g-best': 'wear', 'g-plus': 'forge', 'g-break': 'salvage' };
+document.addEventListener('click', (e) => {
+  const b = (e.target as Element).closest?.('button');
+  if (!b) return;
+  const name = CLICKS[b.id] ?? (b.classList.contains('level') ? 'level' : b.dataset.l ? 'learn' : 'tick');
+  sound.play({ name, gain: name === 'tick' ? 0.6 : 0.8 });
+}, true);
+
 function announce(events: GameEvent[]) {
   const { battle } = game;
   let legend = '';
+  if (events.some((e) => e.type === 'unlock')) sound.play({ name: 'unlock' });
   for (const e of events) if (e.type === 'unlock') banner(HEROES[e.hero].name, `${HEROES[e.hero].className} oferece a própria lâmina.`);
     else if (e.type === 'loot' && e.item.rarity === LEGENDARY && !e.salvaged) legend = itemName(e.item);
   if (battle !== shownBattle) {
@@ -210,8 +234,10 @@ function announce(events: GameEvent[]) {
   }
   if (battle.phase !== shownPhase) {
     shownPhase = battle.phase;
+    if (battle.phase === 'defeat') sound.play({ name: 'defeat' });
     if (battle.phase === 'defeat') banner('As cinzas te chamam', 'O grupo recua. Fique mais forte e volte a avançar.', true);
     const boss = battle.phase === 'victory' && battle.enemies[0].boss;
+    if (boss) setTimeout(() => sound.play({ name: 'triumph', gain: 0.8 }), 1500);
     if (legend) banner(legend, boss ? `${battle.enemies[0].name} tombou e deixou um item lendário.` : 'Um item lendário caiu.');
     else if (boss) banner('Horror silenciado', `${battle.enemies[0].name} tombou.`);
   }
@@ -234,6 +260,7 @@ function step() {
   if (!document.hidden) {
     stage?.handle(events);
     announce(events);
+    setMood();
     refresh();
   }
 }
@@ -272,6 +299,7 @@ function askRebirth() {
       banners.length = 0;
       clearTimeout(bannerTimer);
       bannerBusy = false;
+      sound.play({ name: 'rebirth' });
       const dawn = $('dawn');
       dawn.className = '';
       void dawn.offsetWidth;
@@ -288,6 +316,9 @@ function askRebirth() {
 const visitShrine = () => openShrine(game, () => { save(); refresh(); }, askRebirth);
 
 $('open-shrine').onclick = visitShrine;
+const drawSpeaker = () => { $('open-sound').innerHTML = speaker(sound.mix.on); };
+drawSpeaker();
+$('open-sound').onclick = () => openMixer(sound, drawSpeaker);
 $('open-codex').onclick = () => openCodex(game);
 $('step').onclick = () => openStages(game, () => { save(); refresh(); });
 $('push').onclick = () => { setPushing(game, !game.save.pushing); refresh(); };
@@ -312,7 +343,7 @@ setInterval(save, 10_000);
 addEventListener('pagehide', save);
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 
-Stage.create($('stage'), game).then((s) => { stage = s; }, (error) => {
+Stage.create($('stage'), game).then((s) => { stage = s; s.onCue = sound.play; }, (error) => {
   console.error(error);
   banner('Sem imagem', 'Este navegador não oferece WebGL. O grupo segue lutando mesmo assim.');
 });
