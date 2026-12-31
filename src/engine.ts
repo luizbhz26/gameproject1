@@ -4,6 +4,7 @@ import {
   type Effect, type EliteId, type EnemyId, type HeroId, type Mods, type Skill, type StatusKind, type TalentNode, type Target, type Trigger, type TriggerOn, type ZoneDef,
 } from './data';
 import { BAG_SIZE, MAX_PLUS, SLOTS, gearBonus, itemScore, legendOf, rollItem, salvageValue, upgradeCost, type Gear, type Item, type Slot } from './gear';
+import { activeBonds } from './lore';
 
 export const TICK = 0.1;
 
@@ -130,9 +131,10 @@ export function talentBlock(save: Save, id: HeroId, nodeId: string): string | nu
 }
 
 /** Atributos e habilidades finais de um herói. */
-export function deriveHero(id: HeroId, level: number, talents: Talents = {}, gear: Gear = {}) {
+export function deriveHero(id: HeroId, level: number, talents: Talents = {}, gear: Gear = {}, party: HeroId[] = []) {
   const def = HEROES[id];
   const mods = { ...BASE_MODS };
+  if (party.includes(id)) for (const bond of activeBonds(party)) for (const [key, value] of Object.entries(bond.mods)) mods[key as keyof Mods] += value;
   const skills = [def.innate];
   const triggers = [def.trait];
   for (const slot of SLOTS) {
@@ -191,7 +193,7 @@ const readySkills = (skills: Skill[]) => skills.map((skill, i) => ({ skill, read
 
 function makeHero(save: Save, id: HeroId): Unit {
   const def = HEROES[id];
-  const { hp, atk, mods, skills, triggers } = deriveHero(id, save.levels[id] ?? 1, save.talents[id], save.gear[id]);
+  const { hp, atk, mods, skills, triggers } = deriveHero(id, save.levels[id] ?? 1, save.talents[id], save.gear[id], save.party);
   return {
     uid: nextUid++, side: 'hero', hero: id, sprite: id, name: def.name, boss: false, hp, maxHp: hp, atk, mods,
     interval: def.interval, threat: def.threat, shield: 0, attackIn: def.interval * 0.4, skills: readySkills(skills), statuses: [], triggers: freshTriggers(triggers),
@@ -563,7 +565,7 @@ function unlockHeroes(game: Game): void {
 function refreshUnit(game: Game, id: HeroId): void {
   const unit = game.battle.heroes.find((u) => u.hero === id);
   if (!unit) return;
-  const { hp, atk, mods, skills, triggers } = deriveHero(id, game.save.levels[id] ?? 1, game.save.talents[id], game.save.gear[id]);
+  const { hp, atk, mods, skills, triggers } = deriveHero(id, game.save.levels[id] ?? 1, game.save.talents[id], game.save.gear[id], game.save.party);
   unit.hp *= hp / unit.maxHp;
   unit.maxHp = hp;
   unit.atk = atk;

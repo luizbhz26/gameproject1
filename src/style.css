@@ -10,6 +10,9 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 'Ale
 h1, h2, h3, p { margin: 0; }
 h1, h2, h3 { font-family: var(--title); font-weight: 700; line-height: 1.1; }
 header, main, footer { width: min(100%, 1240px); margin: auto; padding-inline: 16px; }
+#open-codex { margin-left: auto; }
+#bonds { margin: 0 0 10px; color: var(--dim); display: flex; flex-wrap: wrap; gap: 2px 14px; }
+#bonds b { color: var(--ash); }
 header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-block: 10px; }
 h1 { font-size: clamp(20px, 4vw, 30px); color: var(--ash); }
 .purse { font-size: 15px; color: var(--dim); white-space: nowrap; }
@@ -52,7 +55,8 @@ h2 { font-size: 22px; }
 .hero.out { background: #100d11; }
 .hero.out canvas { filter: grayscale(.8) brightness(.65); }
 .hero.locked canvas { filter: brightness(0) opacity(.75); }
-.hero canvas { grid-row: 1 / 3; width: 104px; height: 117px; image-rendering: pixelated; background: linear-gradient(#2a2229, #120e12); }
+.face { grid-row: 1 / 3; width: 106px; height: 119px; padding: 0; align-self: start; display: block; }
+.hero canvas { display: block; width: 104px; height: 117px; image-rendering: pixelated; background: linear-gradient(#2a2229, #120e12); }
 .hero h3 { font-size: 19px; display: flex; justify-content: space-between; gap: 8px; }
 .hero h3 span { font: 700 16px 'Alegreya Sans', sans-serif; color: var(--ash); white-space: nowrap; }
 .hero .class { color: var(--dim); }
@@ -124,8 +128,34 @@ select, input { font: inherit; color: var(--ink); background: var(--panel2); bor
 .bosses { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .bosses li { display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #100d11; border: 1px solid var(--line); padding: 10px; }
 
+.node.auto { background: #17202a; }
+.node.fork { background: #2a2414; }
+.kind { color: var(--dim); }
+h4 { margin: 12px 0 2px; font: 700 16px var(--title); color: var(--ash); }
+.world { margin: 12px 0; max-width: 75ch; }
+.codex { display: grid; grid-template-columns: 250px 1fr; gap: 18px; align-items: start; }
+.index { display: grid; gap: 6px; }
+.index button { display: grid; grid-template-columns: 44px 1fr; gap: 10px; align-items: center; text-align: left; padding: 4px 8px 4px 4px; line-height: 1.2; }
+.index canvas { width: 44px; height: 50px; image-rendering: pixelated; background: linear-gradient(#2a2229, #120e12); }
+.index button:disabled canvas { filter: brightness(0) opacity(.75); }
+.index button[aria-pressed=true] { border-color: var(--ash); background: #2c2420; }
+.index small { display: block; margin: 0; }
+.codex article { display: grid; grid-template-columns: auto 1fr; gap: 16px; scroll-margin-top: 8px; }
+.codex article > canvas { width: 207px; height: 234px; image-rendering: pixelated; background: linear-gradient(#2a2229, #120e12); border: 1px solid var(--line); }
+.page { max-width: 62ch; }
+.page h3 { font-size: 24px; }
+.sealed { opacity: .75; }
+.gain { color: #a9cf98; }
+.dangers { list-style: none; padding: 0; display: grid; gap: 8px; margin: 12px 0 18px; }
+.dangers li { display: grid; grid-template-columns: 80px 1fr; gap: 12px; background: #100d11; border: 1px solid var(--line); padding: 10px; color: var(--dim); }
+.dangers li.met { border-color: var(--blood-lit); color: var(--ink); }
+.dangers h4 { margin: 0; }
+#codex .tabs { margin-top: 12px; }
+#codex .tabs + p { margin-top: 12px; }
+
 @media (max-width: 680px) {
   header, footer { padding-inline: 12px; }
+  .purse span { display: none; }
   main { padding-inline: 0; }
   #party { padding-inline: 12px; }
   #stage { border-inline: 0; aspect-ratio: 480 / 286; }
@@ -133,6 +163,10 @@ select, input { font: inherit; color: var(--ink); background: var(--panel2); bor
   .branches { grid-template-columns: 1fr; }
   .branch .lore { min-height: 0; }
   .detail { grid-template-columns: 1fr; }
+  .codex, .codex article { grid-template-columns: 1fr; }
+  .index { grid-template-columns: 1fr 1fr; }
+  .index small { font-size: 13px; }
+  .codex article > canvas { justify-self: center; }
   #place { left: 12px; }
   #boss { left: 6%; right: 6%; }
 }

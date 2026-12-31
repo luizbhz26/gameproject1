@@ -397,7 +397,7 @@ export const BALANCE = {
   levelCostBase: 8,
   levelCostGrowth: 1.11,
   /** Crescimento dos inimigos por fase: começa em `from` e se aproxima de `to`, com `over` fases de escala. */
-  enemyGrowth: { from: 1.14, to: 1.175, over: 40 },
+  enemyGrowth: { from: 1.155, to: 1.21, over: 40 },
   /** Fases em que cada perigo passa a existir. */
   eliteStage: 12, wrathStage: 20, twinEliteStage: 45,
   goldPerEnemy: 5,

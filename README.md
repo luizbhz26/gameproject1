@@ -19,11 +19,12 @@ Com `npm run dev` ligado, `/dev/arte.html` mostra todos os personagens, `/dev/ar
 |---|---|
 | `src/data.ts` | Heróis, talentos, habilidades, inimigos, zonas e balanceamento. É aqui que se cria conteúdo. |
 | `src/engine.ts` | Simulação do combate e ações do jogador. Não depende de tela nem de relógio. |
+| `src/lore.ts` | Histórias de heróis, inimigos e chefes, e os elos entre heróis. |
 | `src/gear.ts` | Itens: raridades, atributos, lendários, chances de queda e aprimoramento. |
 | `src/describe.ts` | Gera os textos das habilidades a partir dos dados. |
 | `src/save.ts` | Leitura e validação do save. |
 | `src/art/` | Pixel art gerada por código: rasterizador (`pix`), volumes e luz (`body`), personagens (`figures`), aparência dos equipamentos (`dress`), ícones (`icons`) e cenários (`scenery`). |
 | `src/view/` | Palco em PixiJS: paralaxe, névoa, partículas, efeitos e animação. |
-| `src/main.ts`, `src/tree.ts`, `src/arsenal.ts` | Interface em HTML: fichas, talentos, arsenal, escolha de fase e avisos. |
+| `src/main.ts`, `src/tree.ts`, `src/arsenal.ts`, `src/codex.ts` | Interface em HTML: fichas, talentos, arsenal, escolha de fase e avisos. |
 
-`PACE=1 npm test` imprime a fase alcançada por um jogador ativo ao longo de 2 horas, útil ao mexer no balanceamento.
+`PACE=1 npm test` imprime a fase alcançada e as derrotas por zona de um jogador ativo ao longo de 2 horas, útil ao mexer no balanceamento.

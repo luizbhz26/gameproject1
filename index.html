@@ -10,6 +10,7 @@
 <body>
 <header>
   <h1>Cinzas de Vhar</h1>
+  <button id="open-codex" type="button">Códice</button>
   <p class="purse"><span>Cinzas</span> <b id="gold">0</b></p>
 </header>
 <main>
@@ -26,12 +27,14 @@
         <button type="button" data-n="1">×1</button><button type="button" data-n="10">×10</button><button type="button" data-n="0">Máx.</button>
       </div>
     </div>
+    <p id="bonds"></p>
     <div id="heroes"></div>
   </section>
 </main>
 <footer><span id="saved">O progresso fica salvo neste navegador.</span> <button id="reset" type="button">Recomeçar do zero</button></footer>
 <dialog id="tree" aria-labelledby="tree-name"></dialog>
 <dialog id="gear" aria-labelledby="gear-name"></dialog>
+<dialog id="codex" aria-labelledby="codex-name"></dialog>
 <dialog id="stages"></dialog>
 <dialog id="note"></dialog>
 <script type="module" src="/src/main.ts"></script>

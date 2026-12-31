@@ -35,7 +35,11 @@ function effect(e: Effect): string {
   }
 }
 
-export const describeSkill = (s: Skill) => `${s.effects.map(effect).join('. ')}.`;
+/** `foe`: a habilidade é de um inimigo, então o alvo dela são os heróis. */
+export const describeSkill = (s: Skill, foe = false) => {
+  const text = `${s.effects.map(effect).join('. ')}.`;
+  return foe ? text.replaceAll('todos os inimigos', 'todos os heróis').replaceAll('no inimigo', 'no herói') : text;
+};
 
 const WHEN: Record<TriggerOn, [string, string]> = {
   start: ['Ao começar a luta', ''], attack: ['A cada ataque', 'ataques'], skill: ['Ao usar uma habilidade', 'habilidades usadas'],
@@ -43,9 +47,9 @@ const WHEN: Record<TriggerOn, [string, string]> = {
   half: ['Ao cair à metade da vida', ''], low: ['Abaixo de 35% da vida', ''], fallen: ['Quando um aliado cai', ''],
 };
 
-export function describeTrigger(t: Trigger): string {
+export function describeTrigger(t: Trigger, foe = false): string {
   const [single, many] = WHEN[t.on];
-  return `${(t.every ?? 1) > 1 ? `A cada ${t.every} ${many}` : single}${t.once ? ', uma vez por luta' : ''}: ${describeSkill(t).replace(/^./, (c) => c.toLowerCase())}`;
+  return `${(t.every ?? 1) > 1 ? `A cada ${t.every} ${many}` : single}${t.once ? ', uma vez por luta' : ''}: ${describeSkill(t, foe).replace(/^./, (c) => c.toLowerCase())}`;
 }
 
 export const describeMods = (mods: Partial<Mods>, ranks = 1) =>

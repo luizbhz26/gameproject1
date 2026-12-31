@@ -1,14 +1,17 @@
 import './style.css';
 import { hasBetter, itemFace, openArsenal, openStages, refreshArsenal } from './arsenal';
 import { heroLook, lookKey } from './art/dress';
-import { Figure, REST } from './art/figures';
+import { drawPortrait } from './art/portrait';
+import { DANGERS, openCodex } from './codex';
 import { BALANCE, HEROES, HERO_IDS, MAX_PARTY, STAGES_PER_ZONE, type HeroId } from './data';
 import {
   TICK, advance, className, createGame, deriveHero, freePoints, levelCost, levelUp, maxAffordable, newSave, setPushing, tick, toggleParty, zoneOf,
   type Battle, type Game, type GameEvent,
 } from './engine';
+import { describeMods } from './describe';
 import { compact, duration } from './format';
 import { LEGENDARY, RARITIES, SLOTS, SLOT_NAMES, itemName } from './gear';
+import { activeBonds } from './lore';
 import { loadSave, storeSave } from './save';
 import { openTree } from './tree';
 import { Stage } from './view/stage';
@@ -75,7 +78,7 @@ interface Card { root: HTMLElement; portrait: string; set: (name: string, text: 
 
 function makeCard(id: HeroId): Card {
   const root = document.createElement('article');
-  root.innerHTML = `<canvas width="69" height="78"></canvas>
+  root.innerHTML = `<button type="button" class="face" aria-label="Ler a história"><canvas width="69" height="78"></canvas></button>
     <div><h3><b data-f="name"></b><span data-f="level"></span></h3><p class="class" data-f="class"></p><p class="stats" data-f="stats"></p>
     <div class="slots">${SLOTS.map((s) => `<button type="button" class="item" data-slot="${s}"></button>`).join('')}</div></div>
     <div class="acts"><button type="button" class="level go"><span data-f="up"></span><span data-f="cost"></span></button>
@@ -92,6 +95,7 @@ function makeCard(id: HeroId): Card {
   };
   card.level.onclick = () => { levelUp(game, id, purchase(id).count); refresh(); };
   card.talents.onclick = () => openTree(game, id, () => { save(); refresh(); });
+  root.querySelector<HTMLElement>('.face')!.onclick = () => openCodex(game, id);
   card.slots.forEach((b, i) => { b.onclick = () => openArsenal(game, id, SLOTS[i], () => { save(); refresh(); }); });
   card.party.onclick = () => { toggleParty(game, id); save(); refresh(); };
   $('heroes').append(root);
@@ -106,14 +110,11 @@ function purchase(id: HeroId) {
   return { count, cost: levelCost(level, count) };
 }
 
-function drawPortrait(card: Card, id: HeroId) {
+function refreshPortrait(card: Card, id: HeroId) {
   const key = lookKey(game.save, id);
   if (card.portrait === key) return;
   card.portrait = key;
-  const figure = new Figure(heroLook(game.save, id));
-  const ctx = card.root.querySelector('canvas')!.getContext('2d')!;
-  ctx.clearRect(0, 0, 69, 78);
-  ctx.drawImage(figure.draw({ ...REST, time: 0.4 }), 30 - figure.ox, 75 - figure.oy);
+  drawPortrait(card.root.querySelector('canvas')!, heroLook(game.save, id));
 }
 
 function setText(el: HTMLElement, text: string) { if (el.textContent !== text) el.textContent = text; }
@@ -123,18 +124,25 @@ function refresh() {
   setText($('gold'), compact(save.gold));
   stage?.restyle();
   refreshArsenal(game);
+  const bonds = activeBonds(save.party), bondKey = bonds.map((b) => b.name).join();
+  if ($('bonds').dataset.v !== bondKey) {
+    $('bonds').dataset.v = bondKey;
+    $('bonds').hidden = !bonds.length;
+    $('bonds').innerHTML = `Elos do grupo: ${bonds.map((b) => `<span title="${b.text}"><b>${b.name}</b> ${describeMods(b.mods)}</span>`).join('')}`;
+  }
   for (const id of HERO_IDS) {
     const card = cards[id], def = HEROES[id], level = save.levels[id];
-    drawPortrait(card, id);
+    refreshPortrait(card, id);
     const locked = level === undefined, inParty = save.party.includes(id);
     card.root.className = `hero${locked ? ' locked' : inParty ? '' : ' out'}`;
     for (const b of [card.level, card.talents, card.party, ...card.slots]) b.hidden = locked;
     card.set('name', locked ? 'Alguém espera' : def.name);
     card.set('level', locked ? '' : `Nível ${level}`);
     card.set('class', locked ? `Alcance a fase ${def.unlockStage} para encontrar.` : className(id, save.talents[id]));
+    card.root.querySelector<HTMLButtonElement>('.face')!.disabled = locked;
     if (locked) { card.set('stats', ''); continue; }
     drawSlots(card, id);
-    const { hp, atk } = deriveHero(id, level, save.talents[id], save.gear[id]);
+    const { hp, atk } = deriveHero(id, level, save.talents[id], save.gear[id], save.party);
     card.set('stats', `Vida ${compact(hp)} · Ataque ${compact(atk)}`);
     const { count, cost } = purchase(id);
     card.set('up', count > 1 ? `Subir ${count} níveis` : 'Subir nível');
@@ -172,6 +180,7 @@ let pendingTime = 0;
 let shownBattle: Battle | null = null;
 let shownPhase: Battle['phase'] | null = null;
 let shownZone = '';
+let shownDanger: (typeof DANGERS)[number] | null = null;
 
 function announce(events: GameEvent[]) {
   const { battle } = game;
@@ -182,6 +191,9 @@ function announce(events: GameEvent[]) {
     shownBattle = battle;
     const { zone } = zoneOf(game.save.stage);
     if (zone.name !== shownZone) banner((shownZone = zone.name));
+    // Avisa uma única vez, ao pisar na fase pela primeira vez.
+    const danger = game.save.pushing && game.save.stage === game.save.maxStage && battle.phase === 'march' && DANGERS.find((d) => d.stage === game.save.stage);
+    if (danger && danger !== shownDanger) { shownDanger = danger; banner(danger.title, danger.text); }
   }
   if (battle.phase !== shownPhase) {
     shownPhase = battle.phase;
@@ -234,6 +246,7 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#amount button')) 
 }
 document.querySelector<HTMLButtonElement>('#amount button')!.click();
 
+$('open-codex').onclick = () => openCodex(game);
 $('step').onclick = () => openStages(game, () => { save(); refresh(); });
 $('push').onclick = () => { setPushing(game, !game.save.pushing); refresh(); };
 $('reset').onclick = () => note('Recomeçar do zero?', 'Todos os níveis, talentos, equipamentos e cinzas serão apagados. Não há como desfazer.', [

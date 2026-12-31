@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { BALANCE, HEROES, HERO_IDS, type HeroId } from '../src/data';
+import { BALANCE, ELITES, ENEMIES, HEROES, HERO_IDS, ZONES, type EnemyId, type HeroId, type Trigger } from '../src/data';
 import {
-  advance, allNodes, chosenPath, createGame, deriveHero, learnTalent, resetTalents, talentBlock, equip, equipBest, goToStage, salvage, unequip, upgradeItem, isBossStage, levelCost, levelUp, maxAffordable, newSave, setPushing, tick, toggleParty, zoneOf,
+  advance, allNodes, chosenPath, createGame, deriveHero, learnTalent, resetTalents, talentBlock, equip, equipBest, goToStage, eliteChance, enemyPower, salvage, unequip, upgradeItem, isBossStage, levelCost, levelUp, maxAffordable, newSave, setPushing, tick, toggleParty, zoneOf,
 } from '../src/engine';
 import { BAG_SIZE, LEGENDARY, itemScore, makeItem, rollItem, salvageValue, upgradeCost, type Item } from '../src/gear';
+import { BONDS, BOSS_STORIES, CHAPTER_LEVELS, ENEMY_STORIES, HERO_STORIES, activeBonds, firstSeen } from '../src/lore';
+import { describeSkill, describeTrigger } from '../src/describe';
 import { parseSave } from '../src/save';
 
 function seeded(seed = 1) {
@@ -49,6 +51,7 @@ describe('progressão', () => {
   it.each([0, 1] as const)('um jogador ativo encontra um ritmo razoável (caminho %i)', (path) => {
     const game = createGame(newSave(), seeded(7));
     const reached: Record<number, number> = {};
+    const falls: number[] = []; // derrotas por zona
     for (let minute = 1; minute <= 120; minute++) {
       for (let i = 0; i < 6; i++) {
         advance(game, 10);
@@ -64,10 +67,14 @@ describe('progressão', () => {
         const worn = game.save.party.flatMap((id) => Object.values(game.save.gear[id] ?? {})).sort((a, b) => a.plus - b.plus);
         if (!worn.some((i) => upgradeItem(game, i.id))) break;
       }
-      if (!game.save.pushing) setPushing(game, true);
+      if (!game.save.pushing) {
+        const zone = Math.floor((game.save.maxStage - 1) / 10);
+        falls[zone] = (falls[zone] ?? 0) + 1;
+        setPushing(game, true);
+      }
       reached[minute] = game.save.maxStage;
     }
-    if (process.env.PACE) process.stderr.write([1, 5, 10, 20, 30, 60, 120].map((m) => `${m}min: fase ${reached[m]}`).join(' | ') + JSON.stringify(game.save.levels) + '\n');
+    if (process.env.PACE) process.stderr.write([1, 5, 10, 20, 30, 60, 120].map((m) => `${m}min: fase ${reached[m]}`).join(' | ') + ` | derrotas por zona ${JSON.stringify(falls)} ${JSON.stringify(game.save.levels)}\n`);
     expect(reached[5]).toBeGreaterThanOrEqual(5);
     expect(reached[60]).toBeGreaterThan(20);
     expect(reached[120]).toBeLessThan(120);
@@ -236,6 +243,119 @@ describe('equipamentos', () => {
     const { gear, bag, shards, autoSalvage, nextItem, ...old } = newSave(5);
     void [gear, bag, shards, autoSalvage, nextItem];
     expect(parseSave(JSON.stringify(old))).toEqual(newSave(5));
+  });
+});
+
+describe('classes: reações e dogmas', () => {
+  /** Combate com um herói e gatilhos escolhidos contra a fase dada. */
+  const arena = (trigger: Trigger, stage = 1) => {
+    const game = createGame({ ...newSave(), levels: { knight: 40, priestess: 40 }, party: ['knight', 'priestess'], stage, maxStage: Math.max(stage, 1) }, seeded(4));
+    const [hero, friend] = game.battle.heroes;
+    hero.triggers = [{ trigger, count: 0, spent: false }];
+    friend.triggers = [];
+    return { game, hero, friend };
+  };
+  const make = (on: Trigger['on'], effects: Trigger['effects'], extra: Partial<Trigger> = {}): Trigger => ({ name: 'Teste', fx: 'dark', cooldown: 0, on, effects, ...extra });
+  const run = (game: ReturnType<typeof createGame>, seconds: number) => {
+    const procs: string[] = [];
+    for (let i = 0; i < seconds / 0.1; i++) { game.events.length = 0; tick(game); for (const e of game.events) if (e.type === 'skill' && e.proc) procs.push(e.skill.name); if (game.battle.phase === 'victory') break; }
+    return procs;
+  };
+
+  it('todo talento, traço e fúria se descreve e tem alvo válido', () => {
+    for (const id of HERO_IDS) {
+      expect(describeTrigger(HEROES[id].trait)).toMatch(/: .+\.$/);
+      for (const node of allNodes(id)) {
+        if (node.trigger) expect(describeTrigger(node.trigger)).not.toMatch(/undefined|NaN/);
+        if (node.skill) expect(describeSkill(node.skill)).not.toMatch(/undefined|NaN/);
+      }
+    }
+  });
+
+  it('só um dogma por caminho, e qualquer um abre o Eco', () => {
+    for (const id of HERO_IDS) for (const p of ['a', 'b'] as const) {
+      const levels = { [id]: 120 } as Partial<Record<HeroId, number>>;
+      const game = createGame({ ...newSave(), levels, party: [id], maxStage: 40 }, seeded());
+      const chain = HEROES[id].paths.find((x) => x.id === p)!.nodes;
+      for (const n of chain.slice(0, -3)) while (learnTalent(game, id, n.id));
+      expect(talentBlock(game.save, id, `${p}5`)).toMatch(' ou ');
+      expect(learnTalent(game, id, `${p}8`)).toBe(true);
+      expect(talentBlock(game.save, id, `${p}7`)).toMatch('dogma');
+      expect(learnTalent(game, id, `${p}5`)).toBe(true);
+      expect(parseSave(JSON.stringify(game.save))!.talents[id]).toEqual(game.save.talents[id]);
+    }
+  });
+
+  it('reações de início e "uma vez por luta" acontecem uma vez', () => {
+    const { game } = arena(make('start', [{ do: 'shield', to: 'allies', power: 0.1 }]));
+    expect(run(game, 2.2)).toEqual(['Teste']);
+    expect(game.battle.heroes.every((u) => u.shield > 0)).toBe(true);
+  });
+
+  it('abate dispara reação mesmo dentro de outra, sem laço infinito', () => {
+    const { game, hero } = arena(make('kill', [{ do: 'damage', to: 'enemies', power: 1000 }]), 3);
+    hero.atk = 1e6;
+    run(game, 10);
+    expect(game.battle.phase).toBe('victory');
+  });
+
+  it('reerguer traz de volta um aliado caído, uma vez', () => {
+    const { game, friend } = arena(make('fallen', [{ do: 'revive', power: 0.4 }], { once: true }));
+    game.battle.enemies.forEach((e) => { e.hp = e.maxHp = 1e9; });
+    run(game, 2.1);
+    let revived = 0;
+    for (let i = 0; i < 2; i++) {
+      friend.hp = 0.001; friend.shield = 0; friend.statuses = [{ kind: 'poison', value: 50, left: 3, source: game.battle.enemies[0].uid }];
+      for (let k = 0; k < 15; k++) { game.events.length = 0; tick(game); revived += game.events.filter((e) => e.type === 'revive').length; }
+    }
+    expect(revived).toBe(1);
+    expect(friend.hp).toBe(0);
+  });
+});
+
+describe('dificuldade gradual', () => {
+  it('cresce sempre, e cada vez mais depressa', () => {
+    const growth = (s: number) => enemyPower(s + 1) / enemyPower(s);
+    expect(enemyPower(1)).toBeCloseTo(1);
+    for (let s = 1; s < 200; s++) expect(growth(s + 1)).toBeGreaterThanOrEqual(growth(s) - 1e-9);
+    expect(growth(1)).toBeLessThan(BALANCE.enemyGrowth.to);
+    for (let s = 1; s < 200; s++) if (!isBossStage(s) && !isBossStage(s + 1)) expect(eliteChance(s + 1)).toBeGreaterThanOrEqual(eliteChance(s));
+  });
+
+  it('elites só surgem na hora certa e com o dom aplicado', () => {
+    const roster = (stage: number) => Array.from({ length: 200 }, (_, seed) => createGame({ ...newSave(), stage, maxStage: stage }, seeded(seed)).battle.enemies);
+    expect(roster(9).flat().some((e) => e.elite)).toBe(false);
+    const elites = roster(28).flat().filter((e) => e.elite);
+    expect(new Set(elites.map((e) => e.elite)).size).toBe(Object.keys(ELITES).length);
+    expect(elites.find((e) => e.elite === 'armored')!.mods.guard).toBeCloseTo(0.3);
+    expect(Math.max(...roster(48).map((r) => r.filter((e) => e.elite).length))).toBe(2);
+  });
+
+  it('chefes se enfurecem uma vez, só a partir da fase certa', () => {
+    const wraths = (stage: number) => {
+      const levels = { knight: 40, priestess: 40, pyromancer: 40 };
+      const game = createGame({ ...newSave(), levels, stage, maxStage: stage }, seeded());
+      let count = 0;
+      while (game.battle.phase === 'march' || game.battle.phase === 'fight') { game.events.length = 0; tick(game); count += game.events.filter((e) => e.type === 'wrath').length; }
+      return count;
+    };
+    expect(wraths(10)).toBe(0);
+    expect(wraths(20)).toBe(1);
+  });
+});
+
+describe('histórias e elos', () => {
+  it('todo personagem tem história', () => {
+    for (const id of HERO_IDS) expect(HERO_STORIES[id].chapters).toHaveLength(CHAPTER_LEVELS.length);
+    for (const id of Object.keys(ENEMIES) as EnemyId[]) { expect(ENEMY_STORIES[id].length).toBeGreaterThan(40); expect(firstSeen(id)).toBeGreaterThan(0); }
+    for (const z of ZONES) expect(BOSS_STORIES[z.boss.sprite]).toHaveLength(2);
+  });
+
+  it('o elo só vale com os dois no grupo', () => {
+    expect(activeBonds(['knight', 'pyromancer'])).toEqual([]);
+    expect(activeBonds(['knight', 'priestess'])).toHaveLength(1);
+    const alone = deriveHero('knight', 1, {}, {}, ['knight']), together = deriveHero('knight', 1, {}, {}, ['knight', 'priestess']);
+    expect(together.mods.guard - alone.mods.guard).toBeCloseTo(BONDS[0].mods.guard!);
   });
 });
 
