@@ -1,11 +1,18 @@
 // Cenários em camadas. Cada camada é uma textura que se repete na horizontal e anda em velocidade própria.
 import type { Scenery } from '../data';
+import {
+  angel, arch, archtree, at, banner, basalt, cage, chain, citadel, clouds, crow, dragon, facade, fall, fbm, fill, flame, glint, grain, hanged, hash, kneeler,
+  lancet, ledge, limb, mist, moss, mountains, noise, orb, rib, shaft, spire, stone, toneOf, tower, tree, viaduct, type Orb, type Prop, type Rng, type Strip, type Tone,
+} from './pieces';
 import { Pix, bayer, mix, seeded, type Color } from './pix';
+
+export { portraitScene, zoneBackdrop } from './backdrops';
+export type { Prop, Strip } from './pieces';
 
 export const VIEW_W = 480;
 export const VIEW_H = 260;
 export const GROUND_Y = 204;
-const TILE = 720;
+export const TILE = 720;
 
 export interface Layer {
   canvas: HTMLCanvasElement;
@@ -13,6 +20,12 @@ export interface Layer {
   depth: number;
   /** Deslocamento próprio, em pixels por segundo. */
   drift?: number;
+  /** Objetos animados presos a esta camada, em coordenadas da textura. */
+  props?: Prop[];
+  /** Camada de luz: soma em vez de cobrir e pulsa neste ritmo. */
+  pulse?: number;
+  /** Névoa logo à frente desta camada. */
+  fog?: 0 | 1;
 }
 
 export interface Scene {
@@ -21,485 +34,497 @@ export interface Scene {
   back: Layer[];
   front: Layer[];
   /** Astro: posição e cor do brilho. */
-  light: { x: number; y: number; radius: number; color: Color; strength: number };
+  light: { x: number; y: number; radius: number; color: Color; strength: number; rays: number };
+  orb: HTMLCanvasElement;
   fog: { color: Color; density: number };
   particles: 'ash' | 'spores' | 'petals' | 'embers';
+  /** Cores das brasas no ar, quando seguem o fogo da cena. */
+  embers?: Color[];
   /** Luz ambiente sobre os personagens. */
   tint: Color;
   /** Distorção de calor. */
   heat: number;
+  /** Cores que puxam as sombras e as luzes no acabamento. */
+  grade: { shadow: Color; light: Color };
+  /** O que cruza o céu de tempos em tempos. */
+  flyers: { crows: Strip; dragon?: Strip };
+  /** Cor dos relâmpagos distantes, quando há. */
+  storm?: Color;
 }
 
-type Rng = () => number;
-interface Tone { body: Color; lit: Color; dark: Color; window: Color | null }
+// ---------- Paletas ----------
 
-// ---------- Peças de arquitetura ----------
-
-/** Preenche com pedra: borda iluminada à esquerda, fiadas de blocos e sombra à direita. */
-function wall(p: Pix, x: number, y: number, w: number, h: number, tone: Tone, rng: Rng, courses = 6) {
-  p.rect(x, y, w, h, tone.body);
-  p.rect(x, y, Math.max(1, w * 0.12), h, tone.lit);
-  p.rect(x + w * 0.72, y, w * 0.28, h, tone.dark);
-  for (let j = courses; j < h; j += courses) for (let i = 2; i < w - 2; i += 1) {
-    if (rng() < 0.32) p.set(x + i, y + j, rng() < 0.3 ? tone.lit : tone.dark);
-  }
+/** Cada zona tem quatro humores: o da primeira visita, eclipse, lua de sangue e o das cinzas. */
+interface Palette {
+  dark: Color; haze: Color; light: Color; window: Color;
+  sky: Color[];
+  cloud: [Color, Color];
+  orb: Orb;
+  strength: number;
+  tint: Color;
+  cloth: Color;
+  fire: Color[];
 }
 
-function lancet(p: Pix, x: number, y: number, w: number, h: number, tone: Tone) {
-  const c = tone.window ?? tone.dark;
-  p.rect(x, y, w, h, c);
-  if (w > 2) p.poly([x, y, x + w - 1, y, x + (w - 1) / 2, y - w], c);
-  else p.rect(x, y - 1, 1, 1, c);
-  if (w > 3) p.rect(x + w / 2, y - 1, 1, h + 1, tone.dark);
-}
+const FIRE = [0xfff6d0, 0xffd468, 0xff9a30, 0xd8501a, 0x7a2210];
+const SOUL = [0xf2fcff, 0xa8e4ff, 0x4aa8f0, 0x2458b8, 0x182a68];
 
-function spire(p: Pix, x: number, y: number, w: number, h: number, tone: Tone) {
-  p.poly([x - 1, y, x + w, y, x + w / 2, y - h], tone.dark);
-  p.poly([x - 1, y, x + w * 0.45, y, x + w / 2, y - h], tone.body);
-  p.line(x - 1, y, x + w / 2 - 0.5, y - h, tone.lit);
-  p.line(x + w / 2, y - h, x + w / 2, y - h - 4 - w * 0.2, tone.body);
-  // Ganchos góticos nas arestas
-  for (let i = 1; i < h / 6; i++) {
-    const u = (i * 6) / h;
-    p.set(x - 2 + (w / 2) * u, y - h * u, tone.body);
-    p.set(x + w + 1 - (w / 2) * u, y - h * u, tone.dark);
-  }
-}
+export const PALETTES: Record<Scenery, Palette[]> = {
+  ramparts: [
+    { dark: 0x17131c, haze: 0xa17f68, light: 0xffd49a, window: 0xffb85c, sky: [0x231e30, 0x46384a, 0x84604f, 0xcb9462, 0xf0c284, 0xb98d6c], cloud: [0x4c3c4a, 0xe8a870], orb: 'sun', strength: 1, tint: 0xf3dcc8, cloth: 0x7a1f22, fire: FIRE },
+    { dark: 0x0e0c18, haze: 0x6e5a72, light: 0xffc890, window: 0xffa850, sky: [0x0a0914, 0x1c1628, 0x3c2c44, 0x6f4a58, 0xb8745a, 0x705060], cloud: [0x1e1828, 0x9c6460], orb: 'eclipse', strength: 0.7, tint: 0xe2d0d8, cloth: 0x5c2440, fire: FIRE },
+    { dark: 0x0f080f, haze: 0x74303a, light: 0xff9070, window: 0xffc070, sky: [0x0c0610, 0x260b18, 0x561622, 0x8c2a2c, 0xc04e3c, 0x702a32], cloud: [0x240c18, 0xb04038], orb: 'moon', strength: 0.85, tint: 0xf6ccc4, cloth: 0x2c2c34, fire: FIRE },
+    { dark: 0x12161e, haze: 0x8796a6, light: 0xeef6ff, window: 0xffcc80, sky: [0x263040, 0x465466, 0x72828f, 0xa3afb6, 0xccd2d0, 0x8c9aa4], cloud: [0x4e5c6c, 0xc8d2d8], orb: 'sun', strength: 0.55, tint: 0xe0e8f0, cloth: 0x2c4468, fire: FIRE },
+  ],
+  swamp: [
+    { dark: 0x0b110e, haze: 0x6d8258, light: 0xd8ea98, window: 0xc8f070, sky: [0x15201c, 0x2a3c2c, 0x506442, 0x8a9c60, 0xb4c07a, 0x72845a], cloud: [0x22301f, 0x7c9058], orb: 'moon', strength: 0.75, tint: 0xe0ead0, cloth: 0x4c4a2c, fire: [0xfcffd0, 0xd8f470, 0x90c840, 0x487828, 0x203c18] },
+    { dark: 0x060e14, haze: 0x3f6a70, light: 0xa8f0e0, window: 0x80ffe0, sky: [0x060c14, 0x0e2028, 0x1f4248, 0x3f6e6c, 0x74a08c, 0x35585c], cloud: [0x0c1a20, 0x3f7070], orb: 'eclipse', strength: 0.65, tint: 0xcce8e6, cloth: 0x244848, fire: [0xf0fff8, 0x90ffe0, 0x38c8a8, 0x187068, 0x0c3434] },
+    { dark: 0x120a0a, haze: 0x7a4634, light: 0xffb078, window: 0xffa048, sky: [0x140a0c, 0x30141a, 0x5e2a22, 0x96502e, 0xc88048, 0x6e3e30], cloud: [0x240e10, 0x8c4430], orb: 'moon', strength: 0.8, tint: 0xf2d6c4, cloth: 0x5a2418, fire: FIRE },
+    { dark: 0x100e18, haze: 0x776f8e, light: 0xe4dcff, window: 0xd0a8ff, sky: [0x1a1826, 0x322e44, 0x5a546e, 0x8b849c, 0xb6aebc, 0x6e6880], cloud: [0x2a263a, 0x9088a4], orb: 'moon', strength: 0.6, tint: 0xe2dcf0, cloth: 0x443058, fire: [0xffffff, 0xe0c0ff, 0xa878f0, 0x5838a0, 0x281c50] },
+  ],
+  cathedral: [
+    { dark: 0x0c0f1d, haze: 0x5f76a8, light: 0xd8e6ff, window: 0xffcc7c, sky: [0x090e20, 0x14204a, 0x2c437c, 0x5a78b0, 0x9ab2d4, 0x4c6498], cloud: [0x1c2a54, 0x7e98cc], orb: 'moon', strength: 0.62, tint: 0xdce6ff, cloth: 0x2c3c84, fire: FIRE },
+    { dark: 0x0d0a1a, haze: 0x5c4a86, light: 0xffd8a8, window: 0xffb860, sky: [0x08060f, 0x180f2e, 0x382558, 0x68447e, 0xb0789c, 0x503c74], cloud: [0x180f2c, 0x805090], orb: 'eclipse', strength: 0.7, tint: 0xe8dcf6, cloth: 0x54246c, fire: FIRE },
+    { dark: 0x10070e, haze: 0x743244, light: 0xffa490, window: 0xffd088, sky: [0x0a050c, 0x260a1a, 0x541426, 0x8c2834, 0xc8584c, 0x6a2434], cloud: [0x240a18, 0xa03840], orb: 'moon', strength: 0.9, tint: 0xf8d4d0, cloth: 0x6c1420, fire: FIRE },
+    { dark: 0x1a1518, haze: 0xb0967c, light: 0xfff0cc, window: 0xffe0a0, sky: [0x3a4258, 0x6a6c7c, 0xa09088, 0xd4b48c, 0xf4dcac, 0xb09880], cloud: [0x6e6874, 0xf4d4a4], orb: 'sun', strength: 0.8, tint: 0xfff0dc, cloth: 0x8c6c2c, fire: FIRE },
+  ],
+  abyss: [
+    { dark: 0x100a0e, haze: 0x9a3e1e, light: 0xffaa58, window: 0xffb050, sky: [0x0e080e, 0x2c0f18, 0x68201a, 0xb0441c, 0xec8434, 0xa03c1c], cloud: [0x1c0c12, 0xb0441e], orb: 'sign', strength: 1, tint: 0xffd8bc, cloth: 0x301418, fire: FIRE },
+    { dark: 0x090a10, haze: 0x6a5a34, light: 0xffe08c, window: 0xffd860, sky: [0x060608, 0x16130f, 0x3a2e18, 0x745a24, 0xc49c40, 0x5c4a24], cloud: [0x0e0c0c, 0x7c6028], orb: 'eclipse', strength: 0.9, tint: 0xf6e6c4, cloth: 0x2c2410, fire: [0xffffe8, 0xfff09c, 0xe8b838, 0x94681c, 0x44300c] },
+    { dark: 0x0e060c, haze: 0x861c34, light: 0xff7c78, window: 0xff7060, sky: [0x0a0408, 0x280614, 0x5e0c20, 0xa01e2c, 0xe44c40, 0x861c2c], cloud: [0x1c0610, 0x9c1c2c], orb: 'sign', strength: 1, tint: 0xffccc8, cloth: 0x1c1018, fire: [0xffe8d0, 0xffa080, 0xf0403c, 0x9c1428, 0x480a18] },
+    { dark: 0x070a14, haze: 0x2a5690, light: 0x9cd8ff, window: 0x90e0ff, sky: [0x05070e, 0x0a1428, 0x142e58, 0x285c98, 0x60a8d8, 0x244c80], cloud: [0x081020, 0x2c5c98], orb: 'sign', strength: 0.95, tint: 0xccE0ff, cloth: 0x141c38, fire: SOUL },
+  ],
+};
+/** Os três humores seguintes se alternam depois da primeira volta. */
+export const moodOf = (cycle: number) => (cycle <= 1 ? 0 : 1 + ((cycle - 2) % 3));
 
-function tower(p: Pix, x: number, base: number, w: number, h: number, tone: Tone, rng: Rng, ruined = false) {
-  const top = base - h;
-  wall(p, x, top, w, h, tone, rng);
-  for (const k of [0.35, 0.68]) p.rect(x - 1, top + h * k, w + 2, 2, tone.lit);
-  const slim = Math.max(1, Math.round(w / 7));
-  for (let row = 0; row < Math.floor(h / 26); row++) {
-    if (rng() < 0.75) lancet(p, x + w * 0.42, top + 10 + row * 26, slim, 6 + slim * 2, tone);
-  }
-  if (ruined) {
-    for (let i = 0; i < w; i++) p.rect(x + i, top - Math.abs(Math.sin(i * 1.3 + x) * 7 + Math.sin(i * 0.4) * 9), 1, 17, i < w * 0.2 ? tone.lit : i > w * 0.7 ? tone.dark : tone.body);
-    return;
-  }
-  p.rect(x - 2, top - 3, w + 4, 4, tone.body);
-  p.rect(x - 2, top - 3, w + 4, 1, tone.lit);
-  spire(p, x, top - 3, w, w * (1.6 + rng() * 1.2), tone);
-  if (w > 9) for (const side of [x - 2, x + w - 1]) spire(p, side, top - 3, 3, w * 0.7, tone);
-}
+// ---------- Ajudas ----------
 
-function cathedral(p: Pix, x: number, base: number, k: number, tone: Tone, rng: Rng) {
-  const nave = 74 * k, high = 62 * k;
-  wall(p, x, base - high, nave, high, tone, rng);
-  p.poly([x - 3, base - high, x + nave + 3, base - high, x + nave - 6 * k, base - high - 20 * k, x + 6 * k, base - high - 20 * k], tone.dark);
-  for (let i = 0; i < 5; i++) {
-    const bx = x + 4 * k + i * 14.5 * k;
-    lancet(p, bx + 4 * k, base - high + 16 * k, Math.max(2, 4 * k), 24 * k, tone);
-    p.rect(bx - 2 * k, base - high - 4, 2.6 * k, high + 4, tone.lit);
-    spire(p, bx - 2 * k, base - high - 4, Math.max(2, 3 * k), 13 * k, tone);
-    // Arcobotante
-    p.line(bx - 1, base - high + 6 * k, bx - 7 * k, base - high + 30 * k, tone.lit);
-  }
-  const fx = x + nave - 2;
-  tower(p, fx, base, 17 * k, 104 * k, tone, rng);
-  tower(p, fx + 31 * k, base, 17 * k, 112 * k, tone, rng);
-  wall(p, fx + 16 * k, base - 82 * k, 16 * k, 82 * k, tone, rng);
-  p.poly([fx + 16 * k, base - 82 * k, fx + 32 * k, base - 82 * k, fx + 24 * k, base - 98 * k], tone.body);
-  const [rx, ry, r] = [fx + 24 * k, base - 64 * k, 6.5 * k];
-  p.disc(rx, ry, r + 1, tone.lit);
-  p.disc(rx, ry, r, (px, py, d) => (Math.abs(Math.sin(Math.atan2(py - ry, px - rx) * 4)) < 0.3 || Math.abs(d - 0.5) < 0.12 ? tone.dark : tone.window ?? tone.body));
-  lancet(p, fx + 20 * k, base - 26 * k, 8 * k, 26 * k, { ...tone, window: tone.dark });
-}
-
-function arches(p: Pix, x: number, base: number, count: number, w: number, h: number, tone: Tone, rng: Rng) {
-  for (let i = 0; i < count; i++) {
-    const ax = x + i * w, broken = rng() < 0.28;
-    wall(p, ax, base - h, w * 0.3, h, tone, rng);
-    if (broken) { p.rect(ax + w * 0.3, base - h, w * 0.18, 5 + rng() * 6, tone.body); continue; }
-    for (let j = 0; j < w * 0.7; j++) {
-      const u = (j / (w * 0.7)) * 2 - 1;
-      const drop = h * 0.2 + (1 - Math.sqrt(1 - u * u)) * h * 0.4;
-      p.rect(ax + w * 0.3 + j, base - h, 1, drop, j % 7 === 0 ? tone.dark : tone.body);
-    }
-    p.rect(ax, base - h - 3, w + 1, 3, tone.lit);
-  }
-}
-
-/** Rei ajoelhado sobre a espada, do tamanho de uma torre. */
-function colossus(p: Pix, x: number, base: number, k: number, tone: Tone) {
-  const poly = (pts: number[], c: Color) => p.poly(pts.map((v, i) => (i % 2 ? base - v * k : x + v * k)), c);
-  // Manto e joelho dobrado
-  poly([-20, 0, 26, 0, 28, 8, 27, 30, 22, 34, 12, 34, 14, 60, -14, 60, -16, 30], tone.body);
-  poly([14, 0, 26, 0, 28, 8, 27, 30, 22, 34, 14, 33], tone.dark);
-  for (const [a, b] of [[-13, -9], [-6, -3], [2, 3], [9, 8]]) poly([a, 0, a + 1.5, 0, b + 1.5, 50, b, 50], tone.dark);
-  poly([-20, 0, -16, 30, -14, 60, -12, 60, -13.5, 30, -16, 0], tone.lit);
-  // Ombreiras e peito
-  poly([-19, 58, -20, 66, -13, 73, 10, 73, 19, 67, 20, 58, 12, 54, -12, 54], tone.body);
-  poly([10, 73, 19, 67, 20, 58, 12, 56, 8, 64], tone.dark);
-  poly([-20, 66, -13, 73, 10, 73, 10, 71.5, -12, 71.5, -18.5, 65.5], tone.lit);
-  // Cabeça baixa, coroada
-  poly([-4, 70, 8, 70, 11, 78, 9, 87, 1, 90, -5, 86, -6, 77], tone.body);
-  poly([4, 72, 10, 77, 9.5, 82, 4, 81], tone.dark);
-  poly([-6, 77, -5, 86, 1, 90, 1, 88, -3.5, 85, -4.5, 77], tone.lit);
-  for (let i = 0; i < 5; i++) poly([-5.5 + i * 3.1, 86, -3 + i * 3.1, 86.5, -5 + i * 3.4, 95 + (i % 2) * 5], tone.lit);
-  // Braços sobre o punho da espada fincada
-  poly([-14, 64, -8, 66, 22, 50, 20, 45], tone.body);
-  poly([14, 66, 20, 62, 27, 50, 22, 48], tone.body);
-  poly([-14, 64, -8, 66, 22, 50, 21, 48.5, -9, 64], tone.lit);
-  poly([21, 46, 28, 46, 25.5, 0, 23.5, 0], tone.lit);
-  poly([24.5, 46, 28, 46, 25.5, 0, 24.5, 0], tone.dark);
-  poly([14, 46, 35, 46, 35, 43, 14, 43], tone.lit);
-  poly([22.5, 58, 26.5, 58, 26.5, 46, 22.5, 46], tone.body);
-}
-
-function deadTree(p: Pix, x: number, base: number, h: number, thick: number, c: Color, lit: Color, rng: Rng, moss?: Color) {
-  const grow = (x1: number, y1: number, angle: number, len: number, w: number) => {
-    if (len < 4) return;
-    let [cx, cy, a] = [x1, y1, angle];
-    const steps = Math.ceil(len / 4);
-    for (let i = 0; i < steps; i++) {
-      a += (rng() - 0.5) * 0.42;
-      const nx = cx + Math.cos(a) * 4, ny = cy - Math.sin(a) * 4, tw = Math.max(1, w * (1 - (i / steps) * 0.45));
-      p.line(cx, cy, nx, ny, c, tw);
-      if (tw > 2) p.line(cx - tw / 2, cy, nx - tw / 2, ny, lit);
-      if (moss && tw < 4 && rng() < 0.28) p.line(nx, ny, nx, ny + 5 + rng() * 14, moss);
-      [cx, cy] = [nx, ny];
-    }
-    const forks = w > 2 ? 3 : 2;
-    for (let i = 0; i < forks; i++) grow(cx, cy, a + (rng() - 0.5) * 1.9, len * (0.5 + rng() * 0.25), w * 0.52);
-  };
-  for (const s of [-1, -0.4, 0.5, 1]) p.line(x, base - thick * 1.2, x + s * thick * 1.6, base + 2, c, Math.max(1, thick * 0.4));
-  grow(x, base, Math.PI / 2 + (rng() - 0.5) * 0.25, h * 0.45, thick);
-}
-
-function chain(p: Pix, x: number, y: number, length: number, c: Color, lit: Color, size = 2) {
-  for (let i = 0; i < length; i += size * 2) {
-    p.rect(x, y + i, size, size * 1.6, i % (size * 4) ? c : lit);
-    if (i % (size * 4)) p.rect(x - size / 2, y + i, size * 2, size, c);
-  }
-}
-
-function cage(p: Pix, x: number, y: number, k: number, c: Color, lit: Color) {
-  p.poly([x - 6 * k, y, x + 6 * k, y, x, y - 6 * k], c);
-  for (let i = -2; i <= 2; i++) p.rect(x + i * 2.8 * k, y, Math.max(1, k * 0.8), 17 * k, i < 0 ? lit : c);
-  for (const j of [0, 8, 16]) p.rect(x - 6 * k, y + j * k, 12 * k, Math.max(1, k), c);
-  // Quem ficou
-  p.disc(x + k, y + 9 * k, 1.8 * k, lit);
-  p.rect(x - k, y + 11 * k, 3 * k, 5 * k, c);
-}
-
-function hanged(p: Pix, x: number, y: number, rope: number, k: number, c: Color, lit: Color) {
-  p.line(x, y, x, y + rope, lit);
-  p.disc(x + k * 0.8, y + rope + 2 * k, 2 * k, c);
-  p.poly([x - 2 * k, y + rope + 4 * k, x + 2.4 * k, y + rope + 4 * k, x + 3 * k, y + rope + 14 * k, x - 2.4 * k, y + rope + 15 * k], c);
-  p.line(x - 1 * k, y + rope + 14 * k, x - 1 * k, y + rope + 20 * k, c, k);
-  p.line(x + 1.4 * k, y + rope + 14 * k, x + 1.8 * k, y + rope + 19 * k, c, k);
-}
-
-function rib(p: Pix, x: number, base: number, h: number, lean: number, c: Color, lit: Color, thick: number) {
-  let [px, py] = [x, base + 4];
-  for (let i = 1; i <= 24; i++) {
-    const u = i / 24, nx = x + Math.sin(u * 2.3) * h * 0.42 * lean, ny = base - h * Math.sin(u * 1.75) * 1.01;
-    const w = Math.max(1, thick * (1.1 - u));
-    p.line(px, py, nx, ny, c, w);
-    p.line(px - w / 2, py, nx - w / 2, ny, lit);
-    [px, py] = [nx, ny];
-  }
-}
-
-function ridge(p: Pix, y: number, amp: number, c: Color, lit: Color, rng: Rng, jagged = 0) {
-  // Só harmônicos inteiros da largura, para emendar.
-  const waves = Array.from({ length: 6 }, (_, i) => [i + 1 + Math.floor(rng() * 3), rng() * 6.3, 1 / (i + 1)]);
-  for (let x = 0; x < p.w; x++) {
-    let v = 0;
-    for (const [f, ph, a] of waves) v += Math.sin((x / p.w) * Math.PI * 2 * f + ph) * a;
-    const top = Math.round(y - v * amp * 0.5 - (jagged ? Math.abs((x % 34) - 17) * jagged + rng() * 1.5 : 0));
-    p.rect(x, top, 1, p.h - top, c);
-    p.rect(x, top, 1, 1, lit);
-  }
-}
-
-function clouds(color: Color, y0: number, y1: number, density: number, rng: Rng): Pix {
-  const p = new Pix(TILE, VIEW_H, true);
-  for (let i = 0; i < 26 * density; i++) {
-    const cx = rng() * TILE, cy = y0 + rng() * (y1 - y0), w = 40 + rng() * 90, h = 3 + rng() * 8;
-    for (let y = -h; y <= h; y++) for (let x = -w; x <= w; x++) {
-      const d = 1 - Math.hypot(x / w, y / h) + Math.sin(x * 0.13 + cy) * 0.12;
-      if (d * 0.75 > bayer(Math.round(cx + x), Math.round(cy + y))) p.set(cx + x, cy + y, color, 150);
-    }
-  }
-  return p;
-}
-
-// ---------- Chão ----------
-
-function ground(base: Color, lit: Color, dark: Color, accent: Color | null, style: 'slabs' | 'mud' | 'tiles' | 'cracks', rng: Rng): Pix {
-  const p = new Pix(TILE, VIEW_H, true);
-  const H = VIEW_H - GROUND_Y;
-  for (let y = 0; y < H; y++) for (let x = 0; x < TILE; x++) {
-    const v = y / H;
-    let c = v * 1.1 > bayer(x, y) + 0.12 ? mix(base, dark, 0.55) : base;
-    if (rng() < 0.05) c = rng() < 0.4 ? lit : dark;
-    p.set(x, GROUND_Y + y, c);
-  }
-  for (let x = 0; x < TILE; x++) {
-    const jut = Math.round(Math.sin((x / TILE) * Math.PI * 2 * 23) + Math.sin((x / TILE) * Math.PI * 2 * 9));
-    p.rect(x, GROUND_Y - 1 + jut * 0.5, 1, 2, lit);
-  }
-  if (style === 'slabs' || style === 'tiles') {
-    // Fiadas que engrossam conforme se aproximam da câmera
-    let y = GROUND_Y + 3, row = 0, h = 5;
-    while (y < VIEW_H) {
-      const w = style === 'tiles' ? 24 : 36;
-      for (let x = 0; x < TILE; x++) if (style === 'tiles' || rng() < 0.85) p.set(x, y, dark);
-      for (let x = (row % 2) * (w / 2); x < TILE; x += w) {
-        const j = style === 'slabs' ? Math.round((rng() - 0.5) * 10) : 0;
-        p.rect(x + j, y, 1, h, dark);
-        p.rect(x + j + 1, y + 1, w * (0.4 + rng() * 0.4), 1, lit);
-        if (style === 'tiles' && (x / w + row) % 2 < 1) p.rect(x + 2, y + 2, w - 3, h - 2, mix(base, lit, 0.35));
-      }
-      y += h; h += 3; row++;
-    }
-  }
-  if (style === 'mud') for (let i = 0; i < 16; i++) {
-    const cx = rng() * TILE, cy = GROUND_Y + 10 + rng() * (H - 14), w = 18 + rng() * 46, h = 2 + rng() * 5;
-    p.poly(Array.from({ length: 16 }, (_, k) => [cx + Math.cos(k * 0.393) * w, cy + Math.sin(k * 0.393) * h]).flat(), (x, y) => ((y - cy) / h < -0.6 ? dark : bayer(x, y) > 0.86 ? accent ?? lit : mix(accent ?? lit, dark, 0.55)));
-  }
-  if (style === 'cracks' && accent) for (let i = 0; i < 20; i++) {
-    let x = rng() * TILE, y = GROUND_Y + 3 + rng() * 10;
-    let a = rng() < 0.5 ? 0.5 : 2.4;
-    while (y < VIEW_H) {
-      a += (rng() - 0.5) * 0.9;
-      a = Math.max(0.15, Math.min(2.95, a));
-      const nx = x + Math.cos(a) * 6, ny = y + Math.sin(a) * 3.4, w = 1 + (y - GROUND_Y) / 24;
-      p.line(x, y + 1, nx, ny + 1, dark, w + 2);
-      p.line(x, y, nx, ny, accent, w);
-      if (w > 1.8) p.line(x, y, nx, ny, mix(accent, 0xfff2b0, 0.6));
-      [x, y] = [nx, ny];
-    }
-  }
-  return p;
-}
-
-const stoneTone = (body: Color, light: Color, window: Color | null, k = 0.3): Tone => ({ body, lit: mix(body, light, k), dark: mix(body, 0x000000, 0.32), window });
-
-/** Pedras, espadas fincadas e túmulos na linha do chão. */
-function graves(p: Pix, tone: Tone, count: number, rng: Rng, swords: boolean) {
-  for (let i = 0; i < count; i++) {
-    const x = (i + rng() * 0.8) * (TILE / count), y = GROUND_Y + 1, roll = rng();
-    if (swords && roll < 0.45) {
-      const lean = (rng() - 0.5) * 8, h = 15 + rng() * 9;
-      p.line(x, y, x + lean, y - h, tone.lit, 2);
-      p.line(x + lean * 0.7 - 4, y - h * 0.72, x + lean * 0.7 + 4, y - h * 0.72 + lean * 0.2, tone.body, 2);
-    } else if (roll < 0.75) {
-      const w = 8 + rng() * 5, h = 10 + rng() * 8;
-      wall(p, x, y - h, w, h, tone, rng, 4);
-      p.disc(x + w / 2 - 0.5, y - h, w / 2, tone.body);
-      p.rect(x + w / 2 - 1, y - h - 2, 1, 7, tone.dark);
-      p.rect(x + w / 2 - 3, y - h, 5, 1, tone.dark);
-    } else p.poly([x, y, x + 5, y - 6 - rng() * 5, x + 13, y - 4, x + 18, y], tone.body);
-  }
-}
-
-// ---------- Cenas ----------
-
-const layer = (p: Pix, depth: number, drift?: number): Layer => ({ canvas: p.flush(), depth, drift });
+const layer = (p: Pix, depth: number, opt: Partial<Layer> = {}): Layer => ({ canvas: p.flush(), depth, ...opt });
 const tile = () => new Pix(TILE, VIEW_H, true);
 /** Repete `draw` ao longo da textura com espaçamento irregular. */
 function along(count: number, rng: Rng, draw: (x: number, i: number) => void) {
   for (let i = 0; i < count; i++) draw((i + rng() * 0.55) * (TILE / count), i);
 }
 
-function sky(stops: Color[], paint?: (p: Pix) => void): HTMLCanvasElement {
+interface Ctx { c: Palette; rng: Rng; tone: (k: number, contrast?: number, lit?: boolean) => Tone; haze: (k: number) => Color; side: number }
+
+function context(id: Scenery, mood: number, seed: number, side: number): Ctx {
+  const c = PALETTES[id][mood], haze = (k: number) => mix(c.dark, c.haze, k);
+  return { c, haze, side, rng: seeded(seed + mood * 101), tone: (k, contrast = 1 - k * 0.72, lit = false) => toneOf(haze(k), c.light, contrast, side, lit ? c.window : null) };
+}
+
+function sky(c: Palette, stars: number, rng: Rng): HTMLCanvasElement {
   const p = new Pix(VIEW_W + 40, VIEW_H);
-  p.gradient(0, VIEW_H, stops);
-  paint?.(p);
+  p.gradient(0, 214, c.sky, 12);
+  p.rect(0, 214, p.w, 46, c.sky[c.sky.length - 1]);
+  for (let i = 0; i < stars; i++) p.set(rng() * p.w, rng() ** 1.5 * 130, mix(c.sky[1], 0xffffff, rng() < 0.16 ? 0.95 : 0.2 + rng() * 0.35));
   return p.flush();
 }
 
-function ramparts(): Scene {
-  const rng = seeded(11);
-  const haze = 0x8a7466, sun = 0xf0c890;
-  const tone = (k: number, windows = false) => stoneTone(mix(0x16131a, haze, k), sun, windows ? 0xe09848 : null, 0.28);
+const fire = (c: Palette, x: number, y: number, size: number, strip: Strip, radius = size * 3.4, alpha = 0.55): Prop[] => [
+  { x, y, strip, fps: 11, glow: { radius, color: c.fire[2], alpha }, sparks: { rate: size / 9, power: size * 1.6, colors: c.fire.slice(0, 4) } },
+];
 
-  const far = tile();
-  ridge(far, 176, 12, mix(0x2a2428, haze, 0.62), mix(0x2a2428, haze, 0.72), rng);
-  along(11, rng, (x, i) => tower(far, x, 190, 7 + rng() * 7, 46 + rng() * 60, tone(0.58), rng, i % 4 === 3));
-  cathedral(far, 300, 190, 0.85, tone(0.56), rng);
-
-  const mid = tile();
-  along(3, rng, (x, i) => { if (i === 1) colossus(mid, x + 60, 206, 1.35, tone(0.36)); });
-  along(6, rng, (x, i) => { if (i < 2 || i > 3) tower(mid, x, 206, 15 + rng() * 10, 66 + rng() * 64, tone(0.34, true), rng, i % 3 === 1); });
-  arches(mid, 20, 206, 5, 38, 42, tone(0.32), rng);
-
-  const near = tile();
-  arches(near, 380, 208, 4, 58, 74, tone(0.15), rng);
-  tower(near, 60, 208, 34, 128, tone(0.14, true), rng, true);
-  for (let x = 0; x < TILE; x += 18) wall(near, x, 184, 12, 24, tone(0.16), rng);
-  near.rect(0, 191, TILE, 20, tone(0.13).body);
-
-  const play = ground(0x2f2a2e, 0x5d5150, 0x18151a, null, 'slabs', rng);
-  graves(play, stoneTone(0x2a262b, sun, null, 0.35), 15, rng, true);
-
-  const front = tile();
-  for (const x of [90, 460]) {
-    front.rect(x, 0, 30, VIEW_H, 0x08070a);
-    front.rect(x, 0, 3, VIEW_H, 0x1d181c);
-    for (const y of [22, 214]) { front.rect(x - 5, y, 40, 8, 0x08070a); front.rect(x - 5, y, 40, 1, 0x1d181c); }
+/** Restos do mundo antigo na linha do chão: lápides, espadas, elmos e escudos. */
+function relics(p: Pix, tone: Tone, spots: number[], rng: Rng) {
+  for (const x of spots) {
+    const y = GROUND_Y + 2, roll = rng();
+    if (roll < 0.4) {
+      const lean = (rng() - 0.5) * 10, h = 18 + rng() * 10;
+      p.line(x, y, x + lean, y - h, at(tone, 0.72), 2);
+      p.line(x + 1, y, x + 1 + lean, y - h, at(tone, 0.3));
+      p.line(x + lean * 0.7 - 5, y - h * 0.72, x + lean * 0.7 + 5, y - h * 0.72 + lean * 0.2, at(tone, 0.6), 2);
+      p.disc(x + lean, y - h, 1.6, at(tone, 0.8));
+    } else if (roll < 0.8) {
+      const w = 11 + rng() * 6, h = 12 + rng() * 10, sh = stone(tone, 7, 6, 0.3);
+      p.poly([x, y, x + w, y, x + w + 1, y - h, x + w * 0.5, y - h - w * 0.5, x + 1, y - h], sh);
+      p.rect(x + w / 2, y - h - 1, 1, 8, at(tone, 0.08)); p.rect(x + w / 2 - 2, y - h + 1, 5, 1, at(tone, 0.08));
+      for (let i = 0; i < w; i += 2) p.set(x + i, y - 1 - rng() * 3, at(tone, 0.2));
+    } else for (let i = 0; i < 6; i++) { const r = 2 + rng() * 4; limb(p, x + i * 5, y - r * 0.4, r, x + i * 5 + 2, y - r * 0.4, r * 0.8, tone, 0.2); }
   }
-  chain(front, 300, 0, 74, 0x0a090c, 0x1f1a1e, 3);
-  chain(front, 640, 0, 46, 0x0a090c, 0x1f1a1e, 3);
-
-  return {
-    sky: sky([0x2a2630, 0x54464a, 0x96785f, 0xc79c70, 0xa07f68]),
-    back: [layer(clouds(0x3a3038, 6, 90, 1.1, rng), 0.03, 2.2), layer(clouds(0xdcb080, 80, 150, 0.7, rng), 0.05, 3.5), layer(far, 0.1), layer(mid, 0.26), layer(near, 0.52), layer(play, 1)],
-    front: [layer(front, 1.9)],
-    light: { x: 334, y: 78, radius: 21, color: 0xffd090, strength: 1 },
-    fog: { color: 0xb89478, density: 0.5 }, particles: 'ash', tint: 0xf3dcc8, heat: 0,
-  };
 }
 
-function swamp(): Scene {
-  const rng = seeded(23);
-  const haze = 0x5d6f4e, glow = 0xc4d68a;
-  const c = (k: number) => mix(0x0d120e, haze, k);
-
-  const far = tile();
-  along(22, rng, (x) => deadTree(far, x, 196, 96 + rng() * 60, 4, c(0.62), c(0.72), rng));
-  ridge(far, 190, 4, c(0.58), c(0.68), rng);
-
-  const mid = tile();
-  tower(mid, 210, 204, 26, 104, stoneTone(c(0.4), glow, 0xb8d860, 0.22), rng, true);
-  arches(mid, 236, 204, 3, 34, 46, stoneTone(c(0.4), glow, null, 0.22), rng);
-  along(9, rng, (x, i) => {
-    deadTree(mid, x, 204, 150 + rng() * 60, 8, c(0.36), c(0.5), rng, c(0.44));
-    if (i % 2) hanged(mid, x + 18, 58 + rng() * 26, 16 + rng() * 14, 1, c(0.34), c(0.48));
-  });
-  ridge(mid, 200, 4, c(0.36), c(0.5), rng);
-
-  const near = tile();
-  along(4, rng, (x, i) => {
-    deadTree(near, x, 210, 230, 19, c(0.14), c(0.32), rng, c(0.24));
-    if (i % 2) cage(near, x + 62, 92 + rng() * 20, 1.5, c(0.12), c(0.3));
-    else hanged(near, x + 54, 30, 50, 1.6, c(0.12), c(0.28));
-    if (i % 2) chain(near, x + 61, 0, 84, c(0.12), c(0.28));
-  });
-
-  const play = ground(0x242b1f, 0x4e5c38, 0x121710, 0x6f8240, 'mud', rng);
-  graves(play, stoneTone(0x232a20, glow, null, 0.28), 11, rng, false);
-  along(70, rng, (x) => { for (let i = 0; i < 4; i++) play.line(x + i * 2, GROUND_Y + 1, x + i * 2 + (rng() - 0.5) * 6, GROUND_Y - 4 - rng() * 8, rng() < 0.4 ? 0x4e5c38 : 0x2c3724); });
-
-  const front = tile();
-  deadTree(front, 130, 268, 330, 30, 0x060806, 0x161d13, rng, 0x0c100b);
-  along(9, rng, (x) => { for (let i = 0; i < 9; i++) front.line(x + i * 3, VIEW_H, x + i * 3 + (rng() - 0.5) * 22, VIEW_H - 14 - rng() * 26, 0x070a07, 2); });
-  hanged(front, 480, -4, 26, 3, 0x060806, 0x141a12);
-
-  return {
-    sky: sky([0x1a241c, 0x35452f, 0x66784c, 0x93a066, 0x6d7d52]),
-    back: [layer(clouds(0x26331f, 0, 90, 1.3, rng), 0.03, 1.6), layer(far, 0.12), layer(mid, 0.3), layer(near, 0.58), layer(play, 1)],
-    front: [layer(front, 1.9)],
-    light: { x: 150, y: 70, radius: 15, color: 0xd8e89a, strength: 0.75 },
-    fog: { color: 0x8ea05c, density: 0.85 }, particles: 'spores', tint: 0xe0ead0, heat: 0,
-  };
+/** Fogueira com a espada em espiral. */
+function bonfire(p: Pix, x: number, y: number, tone: Tone, c: Palette) {
+  for (let i = -17; i <= 17; i++) { const h = Math.sqrt(1 - (i / 18) ** 2) * 6 + hash(i, 4) * 2; for (let j = 0; j < h; j++) p.set(x + i, y - j, hash(i, j) < 0.12 ? c.fire[3] : at(tone, 0.2 + j / h * 0.5 + (hash(i, j + 9) - 0.5) * 0.2)); }
+  for (const [a, b, r] of [[-13, 3, 0.4], [9, 4, -0.5], [-4, 5, 0.1], [13, 2, 0.2]]) { p.line(x + a, y - b, x + a + 6, y - b - r * 5, 0xc8bca0); p.set(x + a, y - b - 1, 0xe8dcc0); }
+  p.disc(x - 9, y - 7, 2.4, 0xb8ac90); p.set(x - 10, y - 7, 0x201818); p.set(x - 8, y - 7, 0x201818);
+  for (let j = 0; j < 38; j++) { const tw = Math.sin(j * 0.55) * 1.5; p.rect(x + tw - 1, y - 5 - j, 3, 1, mix(at(tone, 0.12), c.fire[3], Math.max(0, 0.7 - j / 24))); p.set(x + tw + (Math.cos(j * 0.55) > 0 ? 1 : -1), y - 5 - j, j < 18 ? c.fire[2] : at(tone, 0.95)); }
+  p.rect(x - 6, y - 45, 13, 2, at(tone, 0.6)); p.rect(x - 6, y - 45, 13, 1, at(tone, 0.95));
+  p.rect(x - 0, y - 53, 2, 8, at(tone, 0.35)); p.disc(x + 0.5, y - 54, 2, at(tone, 0.85));
 }
 
-function cathedralScene(): Scene {
-  const rng = seeded(37);
-  const haze = 0x5a6c96, moon = 0xd4e2ff;
-  const tone = (k: number, w: Color | null) => stoneTone(mix(0x0c0f1b, haze, k), moon, w, 0.3);
+/** Espelha as camadas de trás onde `mask` pede: poças, água e mármore polido. */
+function reflect(p: Pix, sources: Pix[], c: Palette, mask: (x: number, y: number) => number, stretch = 1.7) {
+  const read = (x: number, y: number): Color => {
+    for (const s of sources) { const v = s.data[y * TILE + x]; if (v >>> 24 > 200) return ((v & 255) << 16) | (v & 0xff00) | ((v >> 16) & 255); }
+    const t = Math.max(0, Math.min(0.999, y / 214)) * (c.sky.length - 1), i = Math.floor(t);
+    return mix(c.sky[i], c.sky[i + 1], t - i);
+  };
+  for (let y = GROUND_Y; y < VIEW_H; y++) for (let x = 0; x < TILE; x++) {
+    const m = mask(x, y);
+    if (m <= 0) continue;
+    const ripple = Math.round(Math.sin(y * 1.9 + x * 0.05) * 1.4), sy = Math.max(0, Math.round(GROUND_Y - 3 - (y - GROUND_Y) * stretch));
+    const i = y * TILE + x, g = p.data[i], under = ((g & 255) << 16) | (g & 0xff00) | ((g >> 16) & 255);
+    p.set(x, y, mix(under, read((x + ripple + TILE) % TILE, sy), m));
+  }
+}
 
-  const far = tile();
-  along(17, rng, (x) => tower(far, x, 196, 6 + rng() * 7, 60 + rng() * 78, tone(0.52, null), rng));
-  far.rect(0, 178, TILE, 30, tone(0.5, null).body);
-
-  const mid = tile();
-  cathedral(mid, 30, 206, 1.15, tone(0.3, 0xf0c070), rng);
-  cathedral(mid, 400, 206, 1.35, tone(0.27, 0x9cc8ff), rng);
-  along(5, rng, (x) => tower(mid, x + 40, 206, 12 + rng() * 6, 50 + rng() * 40, tone(0.29, 0xf0c070), rng));
-
-  const near = tile();
-  const t = tone(0.12, 0x8cb8f8);
-  for (let x = 0; x < TILE; x += 120) {
-    // Colunata com vitrais altos
-    wall(near, x, 0, 20, 210, t, rng, 9);
-    for (const [y, w] of [[176, 5], [194, 8], [56, 4]]) { near.rect(x - w, y, 20 + w * 2, 5, t.body); near.rect(x - w, y, 20 + w * 2, 1, t.lit); }
-    for (let j = 0; j < 100; j++) {
-      const u = (j / 100) * 2 - 1, drop = 18 + Math.pow(Math.abs(u), 1.7) * 38;
-      near.rect(x + 20 + j, 0, 1, drop, t.body);
-      near.rect(x + 20 + j, drop, 1, 2, t.lit);
+const ROWS = [0, 3, 8, 15, 25, 38, 56], WIDTHS = [24, 30, 36, 45, 60, 72];
+/** Lajes que crescem em direção à câmera, cada uma com seu tom, borda e rachaduras. */
+function slabs(p: Pix, tone: Tone, polish: number, grime: Color, checker = false) {
+  let row = 0;
+  for (let y = 0; y < VIEW_H - GROUND_Y; y++) {
+    while (y >= ROWS[row + 1]) row++;
+    const w = WIDTHS[row], jy = y - ROWS[row], h = ROWS[row + 1] - ROWS[row];
+    for (let x = 0; x < TILE; x++) {
+      const sx = x + (row & 1) * (w >> 1);
+      let col = Math.floor(sx / w), jx = sx - col * w;
+      const cols = TILE / w, jit = checker ? 0 : Math.floor(hash(col % cols, row + 60) * w * 0.3);
+      if (jx < jit) { col--; jx += w - (checker ? 0 : Math.floor(hash((col + cols) % cols, row + 60) * w * 0.3)); } else jx -= jit;
+      const id = ((col % cols) + cols) % cols, tint = hash(id, row + 9);
+      let v = 0.4 + (tint - 0.5) * 0.22 + (noise(x / 5, y / 2.4 + 70, 144) - 0.5) * 0.16 - (y / 56) * 0.1;
+      if (checker && (col + row) & 1) v += 0.17;
+      if (jy === 0 || jx < 1 + (row > 3 ? 1 : 0)) v = 0.1;
+      else if (jy === 1) v += 0.17; else if (jx <= 2 + (row > 3 ? 1 : 0)) v += 0.08; else if (jy === h - 1) v -= 0.08;
+      const crack = Math.abs(fbm(x / 24, y / 9 + 31, 3, 30) - 0.5);
+      if (crack < 0.007 + row * 0.0012 && tint > 0.35) v = 0.12;
+      if (hash(x, y + 500) < 0.025) v += hash(y, x) < 0.5 ? 0.14 : -0.14;
+      let color = at(tone, v);
+      const dirt = fbm(x / 40, y / 11 + 12, 4, 18);
+      if (dirt > 0.56 && !polish) color = mix(color, grime, Math.min(0.6, Math.floor((dirt - 0.56) * 30 + bayer(x, y)) * 0.17));
+      p.set(x, GROUND_Y + y, color);
     }
-    near.rect(x + 66, 0, 9, 64, t.body);
-    chain(near, x + 69, 40, 50, t.body, t.lit);
-    near.rect(x + 58, 90, 25, 3, t.lit);
-    for (const k of [0, 8, 16, 24]) { near.rect(x + 58 + k, 85, 2, 5, 0xc8c0a8); near.rect(x + 58 + k, 82, 2, 3, 0xffd890); }
   }
-
-  const play = ground(0x262c42, 0x5c6a92, 0x141826, null, 'tiles', rng);
-  graves(play, stoneTone(0x232940, moon, null, 0.3), 7, rng, false);
-
-  const front = tile();
-  for (const x of [40, 400]) {
-    front.rect(x, 0, 38, VIEW_H, 0x05070d);
-    front.rect(x + 3, 0, 2, VIEW_H, 0x18203a);
-    front.rect(x + 32, 0, 1, VIEW_H, 0x10162a);
-    front.rect(x - 7, 232, 52, VIEW_H, 0x05070d);
-    front.rect(x - 7, 232, 52, 1, 0x18203a);
-  }
-  chain(front, 250, 0, 90, 0x06080f, 0x18203a, 3);
-  cage(front, 251, 98, 2.4, 0x06080f, 0x141b30);
-
-  return {
-    sky: sky([0x0c1226, 0x1b2850, 0x3a4f86, 0x7288b8, 0x55689a], (p) => { for (let i = 0; i < 130; i++) p.set(rng() * p.w, rng() * 130, rng() < 0.2 ? 0xffffff : 0x7f93c8); }),
-    back: [layer(clouds(0x24325c, 20, 130, 1, rng), 0.03, 2.6), layer(far, 0.1), layer(mid, 0.25), layer(near, 0.55), layer(play, 1)],
-    front: [layer(front, 1.9)],
-    light: { x: 236, y: 82, radius: 38, color: 0xc8dcff, strength: 0.9 },
-    fog: { color: 0x7f98d0, density: 0.6 }, particles: 'petals', tint: 0xdce6ff, heat: 0,
-  };
+  for (let x = 0; x < TILE; x++) if (hash(x >> 2, 3) < 0.86) p.set(x, GROUND_Y - 1, at(tone, 0.7));
 }
 
-function abyss(): Scene {
-  const rng = seeded(53);
-  const haze = 0x8c3418, fire = 0xff9a48;
-  const c = (k: number) => mix(0x0e080a, haze, k);
+const crowsOf = (c: Ctx, k = 0.3) => crow(c.haze(k));
+
+// ---------- Cenas ----------
+
+/** Muralhas ao entardecer: a cidadela colossal contra o sol, arquiárvores e o rei ajoelhado. */
+function ramparts(mood: number): Scene {
+  const x = context('ramparts', mood, 11, 1), { c, rng, tone, haze } = x;
+
+  const high = tile();
+  clouds(high, 2, 118, 6, 3.4, 0.5, c.cloud[0], c.cloud[1], 3 + mood);
+  const giant = tile();
+  archtree(giant, 66, 214, 17, tone(0.88), rng, 34);
+  archtree(giant, 470, 214, 12, tone(0.93), rng, 58);
+  archtree(giant, 610, 214, 20, tone(0.86), rng, 26);
+  mountains(giant, (i) => 172 - fbm(i / 60, 4, 4, 12) * 44 - Math.max(0, 1 - Math.abs(i - 262) / 130) * 14, tone(0.86));
+  citadel(giant, 262, 178, 0.98, tone(0.76, 0.52, true), rng);
+  mist(giant, 104, 184, c.sky[4], 0, 0.92);
+  const low = tile();
+  clouds(low, 112, 186, 8, 4.4, 0.42, mix(c.sky[3], c.haze, 0.5), c.sky[4], 21 + mood, false, 215);
 
   const far = tile();
-  ridge(far, 158, 26, c(0.6), c(0.85), rng, 1.7);
-  along(5, rng, (x) => { for (let y = 120; y < 212; y++) far.rect(x + Math.sin(y * 0.1) * 3, y, 3 + (y - 120) * 0.05, 1, y % 5 ? 0xf07020 : 0xffc060); });
-  along(6, rng, (x) => tower(far, x, 178, 7 + rng() * 5, 50 + rng() * 40, stoneTone(c(0.55), fire, null, 0.25), rng, true));
+  mountains(far, (i) => 186 - fbm(i / 45, 9, 4, 16) * 26, tone(0.66));
+  viaduct(far, 330, 200, 9, 30, 50, tone(0.62), 5);
+  for (const [px, w, h, k] of [[20, 13, 62, 'spire'], [40, 9, 48, 'spire'], [58, 16, 76, 'ruin'], [150, 10, 44, 'spire'], [176, 14, 58, 'keep'], [298, 14, 78, 'spire'], [316, 9, 54, 'spire'], [604, 15, 70, 'spire'], [626, 11, 88, 'spire'], [646, 17, 52, 'keep']] as const) tower(far, px, 200, w, h, tone(0.62, undefined, true), rng, k, 0.5);
+  mist(far, 128, 200, c.sky[3], 0, 0.75);
 
   const mid = tile();
-  along(2, rng, (x, i) => {
-    if (i) colossus(mid, x + 40, 208, 1.5, stoneTone(c(0.28), fire, null, 0.35));
-    else for (let k = 0; k < 6; k++) rib(mid, x + k * 32, 206, 112 - Math.abs(k - 2.5) * 11, k < 3 ? 1 : 1, c(0.36), c(0.75), 8);
-  });
-  for (let i = 0; i < 3; i++) for (let k = 0; k < 70; k++) {
-    // Correntes colossais que atravessam o abismo
-    const x = i * 240 + k * 3.6, y = 26 + i * 12 + Math.sin((k / 70) * Math.PI) * 46;
-    mid.rect(x, y, 4, k % 2 ? 6 : 3, k % 2 ? c(0.3) : c(0.62));
+  mountains(mid, (i) => 200 - fbm(i / 36, 2, 4, 20) * 16, tone(0.42));
+  kneeler(mid, 118, 203, 1.32, tone(0.4), 1);
+  viaduct(mid, 400, 206, 4, 46, 62, tone(0.4), 2);
+  tower(mid, 356, 206, 27, 104, tone(0.4, undefined, true), rng, 'ruin');
+  tower(mid, 596, 206, 22, 88, tone(0.4, undefined, true), rng, 'spire');
+  tower(mid, 634, 206, 30, 66, tone(0.38, undefined, true), rng, 'keep');
+  mist(mid, 134, 206, mix(c.haze, c.sky[3], 0.4), 0, 0.6);
+
+  // Adarve: parapeito baixo atrás do combate, com poucos pilares altos
+  const near = tile(), n = tone(0.17, 0.95, true), nearProps: Prop[] = [];
+  for (let i = 0; i < TILE; i += 30) {
+    fill(near, i, 178, 18, 14, stone(n, 9, 5, 0.14)); ledge(near, i - 1, 176, 20, 3, n);
+    near.rect(i + 8, 183, 2, 7, at(n, 0.02));
   }
-  ridge(mid, 200, 7, c(0.26), c(0.7), rng, 0.5);
-
-  const near = tile();
-  along(6, rng, (x) => {
-    const h = 60 + rng() * 90, w = 18 + rng() * 20;
-    near.poly([x - w, 212, x - w * 0.4, 212 - h * 0.6, x, 212 - h, x + w * 0.3, 212 - h * 0.7, x + w, 212], (px, py) => (px < x - w * 0.3 + (212 - py) * 0.12 ? c(0.42) : bayer(px, py) > 0.9 ? c(0.3) : c(0.1)));
-  });
-  for (const x of [250, 610]) { rib(near, x, 212, 150, 1, 0x2c1c18, 0x7a4a34, 11); rib(near, x + 120, 212, 150, -1, 0x2c1c18, 0x7a4a34, 11); }
-
-  const play = ground(0x261819, 0x5e3227, 0x120b0d, 0xff7a1c, 'cracks', rng);
-  graves(play, stoneTone(0x241719, fire, null, 0.4), 12, rng, true);
-
-  const front = tile();
-  for (const [x, h] of [[60, 74], [230, 40], [420, 88], [600, 50]]) {
-    front.poly([x - 34, VIEW_H, x - 8, VIEW_H - h, x + 4, VIEW_H - h * 0.7, x + 40, VIEW_H], 0x070405);
-    front.line(x - 34, VIEW_H, x - 8, VIEW_H - h, 0x42180c);
-    front.poly([x + 90, 0, x + 130, 0, x + 112, h * 0.7], 0x070405);
+  fill(near, 0, 190, TILE, 20, stone(n, 12, 6, 0)); ledge(near, 0, 189, TILE, 2, n);
+  const cloth = toneOf(c.cloth, c.light, 0.9), flag = banner(20, 62, cloth, mix(c.light, 0xb08030, 0.5), 2), flag2 = banner(15, 46, cloth, mix(c.light, 0xb08030, 0.5), 5);
+  const torch = flame(12, c.fire, 1);
+  for (const [px, h] of [[64, 150], [470, 168]]) {
+    fill(near, px, 206 - h, 24, h, stone(n, 9, 6, 0.34));
+    for (const o of [3, 19]) fill(near, px + o, 206 - h, 2, h, stone(n, 3, 9, 0, o > 9 ? 0.24 : -0.2));
+    ledge(near, px - 4, 188, 32, 5, n); ledge(near, px - 3, 206 - h, 30, 5, n); ledge(near, px - 3, 150, 30, 2, n);
+    spire(near, px + 2, 206 - h, 20, 40, n);
+    near.rect(px + 2, 206 - h + 17, 20, 2, at(n, 0.05));
+    nearProps.push({ x: px + 12, y: 206 - h + 18, strip: flag, fps: 7 });
   }
+  arch(near, 300, 208, 96, 128, 17, n, 0.52);
+  tower(near, 588, 208, 44, 112, n, rng, 'ruin');
+  nearProps.push({ x: 610, y: 126, strip: flag2, fps: 7 });
+  for (const px of [150, 262, 432, 552, 676]) {
+    // Braseiros sobre o parapeito
+    near.rect(px - 1, 164, 3, 13, at(n, 0.2)); near.poly([px - 7, 160, px + 7, 160, px + 4, 166, px - 4, 166], at(n, 0.3)); near.rect(px - 7, 160, 15, 1, c.fire[3]);
+    nearProps.push(...fire(c, px, 161, 12, torch));
+  }
+  mist(near, 150, 208, haze(0.5), 0, 0.3);
+
+  const play = tile(), g = toneOf(mix(c.dark, c.haze, 0.2), c.light, 0.95);
+  slabs(play, g, 0, mix(c.haze, 0x908478, 0.4));
+  reflect(play, [near, mid], c, (i, y) => Math.min(0.4, Math.max(0, (fbm(i / 48, y / 7 + 44, 3, 15) - 0.6) * 9)));
+  relics(play, toneOf(haze(0.12), c.light, 1), [18, 104, 156, 240, 296, 402, 444, 520, 574, 688], rng);
+  bonfire(play, 344, GROUND_Y + 3, toneOf(haze(0.2), c.light, 1), c);
+  const playProps: Prop[] = [...fire(c, 344, GROUND_Y - 1, 17, flame(17, c.fire, 4), 70, 0.6), { x: 344, y: GROUND_Y + 8, glow: { radius: 90, color: c.fire[2], alpha: 0.4, flat: 0.26 } }];
+
+  const front = tile(), f = toneOf(mix(c.dark, 0x000000, 0.72), c.light, 0.4);
+  for (const px of [90, 460]) { fill(front, px, 0, 30, VIEW_H, stone(f, 13, 9, 0.4)); for (const y of [22, 214]) { front.rect(px - 5, y, 40, 8, at(f, 0.4)); front.rect(px - 5, y, 40, 1, at(f, 0.9)); } }
+  const frontProps: Prop[] = [{ x: 300, y: -2, strip: chain(84, f), fps: 6 }, { x: 640, y: -2, strip: cage(40, 1.8, f), fps: 6 }];
 
   return {
-    sky: sky([0x120a10, 0x36121a, 0x7a2416, 0xc4501c, 0xe08030]),
-    back: [layer(clouds(0x1a0d12, 0, 100, 1.5, rng), 0.03, 4), layer(clouds(0xe06a24, 90, 150, 0.5, rng), 0.05, 5), layer(far, 0.12), layer(mid, 0.28), layer(near, 0.56), layer(play, 1)],
-    front: [layer(front, 1.9)],
-    light: { x: 250, y: 150, radius: 0, color: 0xff7a28, strength: 1.1 },
-    fog: { color: 0xc04a1c, density: 0.45 }, particles: 'embers', tint: 0xffd8bc, heat: 1,
+    sky: sky(c, mood === 1 || mood === 2 ? 70 : 0, rng),
+    back: [layer(high, 0.015, { drift: 1.6 }), layer(giant, 0.03), layer(low, 0.05, { drift: 2.6 }), layer(far, 0.11), layer(mid, 0.25, { fog: 0 }), layer(near, 0.52, { props: nearProps, fog: 1 }), layer(play, 1, { props: playProps })],
+    front: [layer(front, 1.9, { props: frontProps })],
+    light: { x: 330, y: 84, radius: 23, color: c.light, strength: c.strength, rays: 0.4 }, orb: orb(c.orb, 23, mood === 2 ? 0xe04a38 : c.light),
+    fog: { color: mix(c.haze, c.sky[4], 0.35), density: 0.5 }, particles: 'ash', tint: c.tint, heat: 0,
+    grade: { shadow: mix(c.dark, 0x201c40, 0.4), light: c.light }, flyers: { crows: crowsOf(x), dragon: dragon(haze(0.44), haze(0.74)) },
+    storm: mood === 2 ? 0xff8070 : undefined,
   };
 }
 
-const BUILDERS: Record<Scenery, () => Scene> = { ramparts, swamp, cathedral: cathedralScene, abyss };
-export const buildScene = (id: Scenery): Scene => BUILDERS[id]();
+/** Brejo: a árvore-mãe ao fundo, capela afundada, enforcados e água parada. */
+function swamp(mood: number): Scene {
+  const x = context('swamp', mood, 23, -1), { c, rng, tone, haze } = x;
+
+  const high = tile();
+  clouds(high, 0, 112, 5, 3, 0.52, c.cloud[0], c.cloud[1], 9 + mood, false);
+  const giant = tile();
+  tree(giant, 330, 200, 270, 44, tone(0.7, 0.6), rng, { roots: 2.4, spread: 2.1 });
+  tree(giant, 640, 200, 190, 26, tone(0.8, 0.5), rng, { roots: 2, spread: 2.2 });
+  mountains(giant, (i) => 192 - fbm(i / 40, 6, 3, 18) * 14, tone(0.84, 0.3));
+  mist(giant, 96, 190, c.sky[4], 0, 0.86);
+
+  const far = tile();
+  along(7, rng, (i) => { const w = 5 + rng() * 6; tree(far, i, 198, 130 + rng() * 50, w, tone(0.62, 0.5), rng, { spread: 1, gen: 1 }); });
+  for (const px of [96, 420, 560]) { tower(far, px, 200, 13, 62, tone(0.6, 0.5, true), rng, 'ruin'); arch(far, px + 13, 200, 34, 40, 6, tone(0.6, 0.5), px === 420 ? 0.4 : 0); }
+  mountains(far, (i) => 196 - fbm(i / 36, 14, 3, 20) * 10, tone(0.58, 0.4));
+  mist(far, 118, 198, c.sky[3], 0, 0.72);
+
+  // Capela afundada, com uma vela ainda acesa
+  const mid = tile(), m = tone(0.36, 0.8, true), midProps: Prop[] = [];
+  tower(mid, 226, 208, 30, 112, m, rng, 'spire', 1);
+  fill(mid, 256, 150, 70, 58, stone(m, 9, 5, 0.1));
+  for (let i = 0; i < 72; i++) { const hole = i > 40 && i < 58, t = Math.round(150 - 22 * (1 - Math.abs(i - 34) / 40) + (hole ? 12 + hash(i, 2) * 5 : 0)); for (let y = t; y < 152; y++) mid.set(255 + i, y, at(m, (y - t) % 4 === 0 ? 0.2 : 0.42 + (hash(i >> 2, y >> 2) - 0.5) * 0.24)); }
+  for (const i of [266, 284, 302]) lancet(mid, i, 170, 6, 20, m, i !== 284);
+  midProps.push({ x: 287, y: 178, glow: { radius: 60, color: c.window, alpha: 0.3 } }, { x: 241, y: 128, glow: { radius: 34, color: c.window, alpha: 0.34 } });
+  for (const [px, w, h] of [[66, 17, 190], [440, 13, 170], [650, 17, 190]]) tree(mid, px, 205, h, w, tone(0.33, 0.8), rng, { moss: haze(0.42), roots: 1.3, gen: 1 });
+  mountains(mid, (i) => 203 - fbm(i / 30, 3, 3, 24) * 9, tone(0.33, 0.6));
+  const doom = tone(0.24, 0.9);
+  for (const [px, y, r, k] of [[112, 64, 26, 1.1], [146, 74, 18, 1], [440, 70, 24, 1], [566, 60, 32, 1.2], [604, 78, 16, 1], [690, 66, 22, 1.1]]) midProps.push({ x: px, y: -4, strip: hanged(y + r, k, doom), fps: 5 + rng() * 2 });
+  mist(mid, 134, 205, mix(c.haze, c.sky[3], 0.5), 0, 0.6);
+
+  const near = tile(), n = tone(0.13, 1), nearProps: Prop[] = [], mossTone = toneOf(haze(0.2), c.haze, 0.8, -1);
+  tree(near, 26, 212, 330, 34, n, rng, { roots: 1.5, spread: 1.7, moss: haze(0.17), gen: 1 });
+  tree(near, 560, 212, 340, 42, n, rng, { roots: 1.6, spread: 1.7, moss: haze(0.17), gen: 1, lean: 0.06 });
+  // Raiz arqueada por onde se passa
+  for (let i = 0; i < 26; i++) { const a = i / 26 * Math.PI, b = (i + 1) / 26 * Math.PI, r = 6.5 + Math.sin(i * 1.7) * 1.2; limb(near, 300 - Math.cos(a) * 84, 210 - Math.sin(a) ** 0.8 * 124, r, 300 - Math.cos(b) * 84, 210 - Math.sin(b) ** 0.8 * 124, r, n, 0.2, 0, true); }
+  for (const [px, y, w, h] of [[246, 124, 13, 38], [270, 96, 17, 46], [330, 94, 15, 52], [356, 128, 12, 34], [96, 40, 20, 60], [150, 22, 16, 56], [440, 18, 18, 64], [484, 40, 14, 48], [622, 30, 22, 62], [680, 16, 16, 58]]) nearProps.push({ x: px, y, strip: moss(w, h, mossTone, px), fps: 5 });
+  nearProps.push({ x: 408, y: -4, strip: cage(78, 1.35, n), fps: 6 }, { x: 190, y: -4, strip: cage(54, 1.15, n), fps: 5 });
+  mist(near, 160, 210, haze(0.55), 0, 0.42);
+
+  // Água rasa entre ilhas de lama
+  const play = tile(), g = toneOf(mix(c.dark, c.haze, 0.2), c.light, 0.9, -1), land = (i: number, y: number) => fbm(i / 60, (y - GROUND_Y) / 13 + 8, 4, 12) - 0.525 + Math.max(0, 7 - (y - GROUND_Y)) * 0.05;
+  for (let y = GROUND_Y - 1; y < VIEW_H; y++) for (let i = 0; i < TILE; i++) play.set(i, y, at(g, 0.36 + (fbm(i / 6, y / 2.4, 3, 120) - 0.5) * 0.7 - (y - GROUND_Y) / 56 * 0.12));
+  reflect(play, [near, mid], c, (i, y) => { const d = land(i, y); return d > 0 ? 0 : d > -0.012 ? 0.85 : 0.52; }, 2.6);
+  for (let y = GROUND_Y + 1; y < VIEW_H; y++) for (let i = 0; i < TILE; i++) { const d = land(i, y); if (d > 0 && land(i, y + 1) <= 0) play.set(i, y, at(g, 0.04)); else if (d > 0 && land(i, y - 1) <= 0) play.set(i, y, at(g, 0.78)); }
+  relics(play, toneOf(haze(0.14), c.light, 0.9, -1), [30, 128, 214, 262, 390, 470, 566, 640], rng);
+  const reed = [haze(0.1), haze(0.22), haze(0.36)];
+  along(64, rng, (i) => { for (let j = 0; j < 5; j++) { const h = 5 + rng() * 12; play.line(i + j * 2, GROUND_Y + 2, i + j * 2 + (rng() - 0.5) * 8, GROUND_Y + 1 - h, reed[Math.floor(rng() * 3)]); } });
+  const playProps: Prop[] = [], gl = glint(17, c.light), gl2 = glint(9, c.light);
+  along(26, rng, (i, k) => { const y = GROUND_Y + 8 + rng() * 44; if (land(Math.round(i), Math.round(y)) < -0.02) playProps.push({ x: i, y, strip: k % 2 ? gl : gl2, fps: 3 + rng() * 3, add: true, alpha: 0.5 }); });
+  // Fogos-fátuos em lanternas esquecidas
+  const wisp = flame(7, c.fire, 2);
+  for (const px of [84, 344, 600]) { play.line(px, GROUND_Y + 3, px + 1, GROUND_Y - 30, at(g, 0.12), 2); play.line(px, GROUND_Y - 30, px + 9, GROUND_Y - 32, at(g, 0.12)); play.rect(px + 6, GROUND_Y - 30, 7, 1, at(g, 0.1)); play.rect(px + 6, GROUND_Y - 21, 7, 2, at(g, 0.1)); for (const o of [6, 12]) play.rect(px + o, GROUND_Y - 30, 1, 10, at(g, 0.1)); playProps.push({ x: px + 9, y: GROUND_Y - 22, strip: wisp, fps: 8, glow: { radius: 38, color: c.fire[1], alpha: 0.5 } }, { x: px + 9, y: GROUND_Y + 8, glow: { radius: 46, color: c.fire[1], alpha: 0.26, flat: 0.25 } }); }
+
+  const front = tile(), f = toneOf(mix(c.dark, 0x000000, 0.7), c.light, 0.35, -1);
+  tree(front, 130, 272, 460, 32, f, rng, { moss: at(f, 0.3), gen: 1 });
+  along(9, rng, (i) => { for (let j = 0; j < 10; j++) front.line(i + j * 3, VIEW_H, i + j * 3 + (rng() - 0.5) * 24, VIEW_H - 14 - rng() * 28, at(f, 0.3), 2); });
+  const frontProps: Prop[] = [{ x: 480, y: -4, strip: hanged(36, 2.6, f), fps: 5 }, { x: 330, y: -2, strip: moss(34, 70, f, 3), fps: 5 }];
+
+  return {
+    sky: sky(c, mood === 1 ? 60 : 0, rng),
+    back: [layer(high, 0.015, { drift: 1.4 }), layer(giant, 0.03), layer(far, 0.12), layer(mid, 0.28, { props: midProps, fog: 0 }), layer(near, 0.56, { props: nearProps, fog: 1 }), layer(play, 1, { props: playProps })],
+    front: [layer(front, 1.9, { props: frontProps })],
+    light: { x: 150, y: 66, radius: 17, color: c.light, strength: c.strength, rays: 0.55 }, orb: orb(c.orb, 17, mood === 2 ? 0xe8603c : c.light),
+    fog: { color: mix(c.haze, c.light, 0.18), density: 0.72 }, particles: 'spores', tint: c.tint, heat: 0,
+    grade: { shadow: mix(c.dark, 0x102830, 0.5), light: c.light }, flyers: { crows: crowsOf(x, 0.4) },
+    storm: mood === 2 || mood === 1 ? c.light : undefined,
+  };
+}
+
+/** Catedral do Véu: a grande rosácea acesa sob a lua, vista de dentro da colunata. */
+function cathedralScene(mood: number): Scene {
+  const x = context('cathedral', mood, 37, -1), { c, rng, tone, haze } = x;
+  const glass = [c.window, mix(c.window, c.cloth, 0.5), mix(c.light, 0x4080ff, 0.4), mix(c.window, 0xd04030, 0.55), mix(c.light, c.window, 0.4)];
+
+  const high = tile();
+  clouds(high, 14, 140, 6, 3.6, 0.47, c.cloud[0], c.cloud[1], 5 + mood);
+  const giant = tile(), gt = tone(0.68, 0.62, true), giantProps: Prop[] = [];
+  for (const [px, w, h] of [[20, 14, 84], [46, 10, 112], [100, 12, 76], [128, 9, 96], [408, 13, 92], [436, 9, 120], [500, 16, 88], [560, 12, 130], [590, 9, 98], [660, 15, 110]]) tower(giant, px, 200, w, h, tone(0.8, 0.45, true), rng, 'spire', 0.5);
+  facade(giant, 268, 202, 1.16, gt, glass, rng);
+  mist(giant, 112, 200, c.sky[4], 0, 0.88);
+  giantProps.push({ x: 268, y: 107, breathe: 0.25, glow: { radius: 74, color: c.window, alpha: 0.42 } });
+  for (const [dx, sl, w] of [[-16, -0.62, 15], [2, -0.14, 18], [16, 0.42, 15]]) giantProps.push({ x: 268 + dx * 0.6, y: 106, strip: shaft(w, 98, sl, c.window, 0.34), add: true, breathe: 0.4 });
+
+  const far = tile();
+  viaduct(far, 10, 202, 24, 30, 34, tone(0.56, 0.5));
+  for (const px of [10, 100, 190, 370, 460, 550, 640]) { tower(far, px - 4, 202, 11, 60 + rng() * 16, tone(0.55, 0.5, true), rng, 'spire', 0.8); }
+  mist(far, 136, 200, c.sky[3], 0, 0.7);
+
+  // Anjos velados do adro
+  const mid = tile(), mt = tone(0.36, 0.85), midProps: Prop[] = [];
+  for (const [px, k] of [[60, 1.02], [420, 1.02], [660, 0.92]]) angel(mid, px, 205, k, mt);
+  for (let i = 0; i < TILE; i += 12) { mid.rect(i, 184, 2, 22, at(mt, 0.26)); mid.poly([i - 1, 184, i + 2, 184, i + 0.5, 179], at(mt, 0.6)); }
+  for (const y of [187, 200]) { mid.rect(0, y, TILE, 1, at(mt, 0.56)); mid.rect(0, y + 1, TILE, 1, at(mt, 0.1)); }
+  for (const px of [180, 300, 540]) { fill(mid, px - 5, 172, 11, 34, stone(mt, 6, 5)); ledge(mid, px - 7, 171, 15, 3, mt); spire(mid, px - 4, 171, 9, 15, mt); }
+  mist(mid, 142, 206, mix(c.haze, c.sky[3], 0.4), 0, 0.55);
+
+  // Colunata: feixes de colunas e arcos com rendilhado
+  const near = tile(), n = tone(0.13, 0.95, true), nearProps: Prop[] = [], bay = 144;
+  const cloth = toneOf(c.cloth, c.light, 0.9, -1), flag = banner(22, 74, cloth, mix(c.window, 0xffffff, 0.1), 3), candle = flame(5, c.fire, 1);
+  for (let b = 0; b < 5; b++) {
+    const bx = b * bay, open = 120, cx = bx + 22 + open / 2 + 1;
+    for (let i = 0; i < open + 2; i++) {
+      const px = bx + 22 + i, d = Math.abs(px - cx + 0.5), u = d / (open / 2), edge = 66 - Math.sqrt(Math.max(0, 4 - (u + 1) ** 2)) / 1.732 * 58;
+      for (let y = 0; y < edge; y++) {
+        const r = edge - y;
+        near.set(px, y, r < 2 ? at(n, 0.1) : r < 4 ? at(n, 0.82) : r < 6 ? at(n, 0.14) : r < 8 ? at(n, 0.5) : stone(n, 11, 7, 0)(px, y, 0));
+      }
+    }
+    // Rendilhado: um óculo no alto e duas lancetas pendentes
+    for (let a = 0; a < 6.283; a += 0.02) for (const [r, v] of [[14, 0.74], [13, 0.3], [12, 0.1]]) near.set(cx + Math.cos(a) * r, 24 + Math.sin(a) * r, at(n, v));
+    for (let a = 0; a < 4; a++) { const q = a * Math.PI / 2 + Math.PI / 4; for (let t = 0; t < 6.283; t += 0.1) near.set(cx + Math.cos(q) * 6 + Math.cos(t) * 5, 24 + Math.sin(q) * 6 + Math.sin(t) * 5, at(n, 0.2)); }
+    const pier = grain(n, 3, 40, 0.1);
+    fill(near, bx, 0, 22, 210, (px, y, u) => at(n, 0.4 + Math.cos((u + 1) * Math.PI * 1.5) * -0.26 - u * 0.1 + (hash(px, y) < 0.04 ? 0.12 : 0) - (y % 26 === 0 ? 0.14 : 0) + (pier(px, y, 0) === n.ramp[2] ? -0.08 : 0)));
+    for (const [y, o, h] of [[62, 4, 6], [56, 6, 5], [180, 4, 5], [188, 6, 8], [198, 8, 12]]) ledge(near, bx - o, y, 22 + o * 2, h, n);
+    for (let i = 0; i < 22; i += 5) near.disc(bx + i + 1, 66, 2, at(n, 0.6));
+    if (b % 2 === 0) nearProps.push({ x: bx + 11, y: 74, strip: flag, fps: 6 });
+    else for (const [dx, h] of [[-9, 7], [-5, 11], [0, 8], [26, 10], [31, 6]]) { near.rect(bx + dx, 198 - h, 2, h, mix(0xe8dcc0, c.haze, 0.3)); nearProps.push({ x: bx + dx + 0.5, y: 198 - h, strip: candle, fps: 9 + dx % 3, glow: { radius: 16, color: c.fire[2], alpha: 0.26 } }); }
+    if (b !== 1) {
+      // Lustre de velas
+      const hang = new Pix(61, 92), L = 72;
+      for (let y = 0; y < L; y++) hang.set(30, y, at(n, y % 4 < 2 ? 0.7 : 0.15));
+      for (const s of [-1, 1]) { hang.line(30, L - 16, 30 + s * 25, L + 4, at(n, 0.4)); hang.line(30, L - 14, 30 + s * 12, L + 7, at(n, 0.3)); }
+      for (let i = -26; i <= 26; i++) { const yy = L + 5 + Math.sqrt(1 - (i / 27) ** 2) * 4; hang.set(30 + i, yy, at(n, 0.75)); hang.set(30 + i, yy + 1, at(n, 0.2)); hang.set(30 + i, yy + 2, at(n, 0.1)); }
+      for (const i of [-24, -14, -4, 6, 16, 24]) hang.rect(30 + i, L + 1, 2, 7, 0xd8ccb0);
+      nearProps.push({ x: cx, y: 30, strip: { canvas: hang.flush(), w: 61, h: 92, n: 1, ox: 30, oy: 0 } }, { x: cx, y: 100, glow: { radius: 66, color: c.fire[2], alpha: 0.34 } });
+      for (const i of [-24, -14, -4, 6, 16, 24]) nearProps.push({ x: cx + i + 0.5, y: 30 + L + 1, strip: candle, fps: 8 + (i & 3) });
+    }
+  }
+  fill(near, 0, 196, TILE, 14, stone(n, 14, 6, 0)); ledge(near, 0, 195, TILE, 2, n);
+  mist(near, 150, 210, haze(0.5), 0, 0.26);
+
+  const play = tile(), g = toneOf(mix(c.dark, c.haze, 0.3), c.light, 0.85, -1);
+  slabs(play, g, 1, c.haze, true);
+  reflect(play, [near, giant], c, (i, y) => 0.24 + Math.min(0.34, Math.max(0, (fbm(i / 48, y / 8 + 90, 3, 15) - 0.52) * 5)) - (y - GROUND_Y) / 56 * 0.1, 2.9);
+  relics(play, toneOf(haze(0.2), c.light, 0.95, -1), [70, 250, 420, 560, 690], rng);
+  const playProps: Prop[] = [];
+  // Luz colorida do vitral no piso
+  along(5, rng, (i, k) => playProps.push({ x: i, y: GROUND_Y + 26, breathe: 0.4, glow: { radius: 60, color: glass[k % glass.length], alpha: 0.3, flat: 0.3 } }));
+  for (const px of [150, 330, 620]) for (const [dx, h] of [[0, 6], [4, 9], [9, 5], [13, 8]]) { play.rect(px + dx, GROUND_Y + 3 - h, 2, h, 0xe0d4b8); play.rect(px + dx + 1, GROUND_Y + 3 - h, 1, h, 0x9c8c78); playProps.push({ x: px + dx + 0.5, y: GROUND_Y + 3 - h, strip: candle, fps: 8 + dx % 4, glow: { radius: dx === 4 ? 34 : 10, color: c.fire[2], alpha: 0.34 } }); }
+
+  const front = tile(), f = toneOf(mix(c.dark, 0x000000, 0.66), c.light, 0.4, -1);
+  for (const px of [40, 400]) { fill(front, px, 0, 38, VIEW_H, (i, y, u) => at(f, 0.34 + Math.cos((u + 1) * Math.PI * 2) * -0.3 - u * 0.16 + (hash(i, y) < 0.03 ? 0.1 : 0))); front.rect(px - 7, 232, 52, 40, at(f, 0.2)); front.rect(px - 7, 232, 52, 1, at(f, 0.9)); }
+  const frontProps: Prop[] = [{ x: 250, y: -2, strip: cage(80, 2.2, f), fps: 6 }, { x: 610, y: -2, strip: chain(96, f), fps: 6 }];
+
+  return {
+    sky: sky(c, mood === 3 ? 0 : 150, rng),
+    back: [layer(high, 0.015, { drift: 2 }), layer(giant, 0.03, { props: giantProps }), layer(far, 0.12), layer(mid, 0.27, { props: midProps, fog: 0 }), layer(near, 0.55, { props: nearProps, fog: 1 }), layer(play, 1, { props: playProps })],
+    front: [layer(front, 1.9, { props: frontProps })],
+    light: { x: 158, y: 84, radius: 34, color: c.light, strength: c.strength, rays: 0.3 }, orb: orb(c.orb, 34, mood === 2 ? 0xe04438 : c.light),
+    fog: { color: mix(c.haze, c.light, 0.15), density: 0.5 }, particles: 'petals', tint: c.tint, heat: 0,
+    grade: { shadow: mix(c.dark, 0x101848, 0.5), light: c.light }, flyers: { crows: crowsOf(x, 0.16) },
+    storm: mood === 2 ? 0xff9080 : undefined,
+  };
+}
+
+/** Abismo: a fornalha sob o sinal negro, ponte partida, quedas de lava e o titã acorrentado. */
+function abyss(mood: number): Scene {
+  const x = context('abyss', mood, 53, 1), { c, rng, tone, haze } = x, hot = c.fire[2];
+
+  const high = tile();
+  clouds(high, 0, 128, 6, 3, 0.55, c.cloud[0], c.cloud[1], 7 + mood);
+  const giant = tile(), giantProps: Prop[] = [], gt = tone(0.66, 0.66, true), CX = 250;
+  // Monte da fornalha, com a cidade derretida na encosta
+  mountains(giant, (i) => { const d = Math.abs(i - CX), cone = Math.max(0, 1 - d / 190); return 184 - cone ** 1.7 * 98 - fbm(i / 40, 5, 4, 18) * 30 + (d < 17 ? (17 - d) * 0.5 : 0); }, tone(0.68, 0.62));
+  for (const [dx, w, h] of [[-104, 12, 52], [-84, 15, 78], [-62, 11, 74], [-45, 9, 92], [46, 10, 90], [62, 15, 86], [88, 12, 62], [108, 15, 54]]) tower(giant, CX + dx, 200, w, h, gt, rng, rng() < 0.55 ? 'ruin' : 'spire', 0.8);
+  for (const [dx, y, w, h, s] of [[-6, 100, 7, 96, 1], [22, 118, 4, 76, 2], [-34, 126, 5, 66, 3]]) giantProps.push({ x: CX + dx, y, strip: fall(w, h, c.fire.slice(0, 4), s), fps: 6 });
+  giantProps.push({ x: CX, y: 98, glow: { radius: 80, color: hot, alpha: 0.6 }, breathe: 0.3, sparks: { rate: 5, power: 60, colors: c.fire.slice(0, 4) } });
+  mist(giant, 122, 196, c.sky[4], 0, 0.8);
+
+  const far = tile(), farProps: Prop[] = [];
+  along(9, rng, (i, k) => basalt(far, i, 204, 34 + rng() * 26, k === 4 ? 40 : 52 + rng() * 58, tone(0.48, 0.7), rng, hot));
+  for (const px of [112, 402, 560]) farProps.push({ x: px, y: 122, strip: fall(8, 84, c.fire.slice(0, 4), px), fps: 7, glow: { radius: 44, color: hot, alpha: 0.24 } });
+  for (const px of [112, 402, 560]) basalt(far, px - 15, 206, 30, 84, tone(0.46, 0.7), rng, hot);
+  mist(far, 136, 204, mix(c.sky[3], hot, 0.2), 0, 0.66);
+
+  // Ponte partida e o titã preso
+  const mid = tile(), m = tone(0.27, 0.95), midProps: Prop[] = [], chainTone = tone(0.24, 1);
+  viaduct(mid, 246, 208, 5, 48, 68, m, 2);
+  for (const px of [246, 294, 390, 438, 486]) { fill(mid, px, 128, 10, 14, stone(m, 5, 5)); spire(mid, px + 1, 128, 8, 16, m); }
+  kneeler(mid, 130, 206, 1.2, m, 1, true);
+  for (const [x1, y1, x2, y2] of [[100, 74, 20, -10], [168, 78, 262, -10], [560, 20, 700, 74]]) {
+    // Elos colossais
+    const len = Math.hypot(x2 - x1, y2 - y1), steps = Math.floor(len / 6);
+    for (let i = 0; i <= steps; i++) { const t = i / steps, sag = Math.sin(t * Math.PI) * len * 0.13, lx = x1 + (x2 - x1) * t, ly = y1 + (y2 - y1) * t + sag; if (i % 2) { mid.rect(lx - 2, ly - 2, 6, 5, at(chainTone, 0.62)); mid.rect(lx, ly - 1, 2, 2, at(chainTone, 0.05)); mid.rect(lx - 2, ly + 2, 6, 1, at(chainTone, 0.1)); } else mid.rect(lx - 2, ly, 6, 2, at(chainTone, 0.46)); }
+  }
+  along(3, rng, (i) => basalt(mid, i + 520 - i * 0.7, 208, 46, 60 + rng() * 34, m, rng, hot));
+  mist(mid, 146, 208, mix(c.haze, hot, 0.3), 0, 0.6);
+
+  const near = tile(), n = tone(0.11, 1), nearProps: Prop[] = [], bone = toneOf(mix(haze(0.2), 0x8c7460, 0.42), c.light, 0.95);
+  for (const [px, w, h] of [[10, 66, 132], [330, 38, 54], [470, 78, 150], [664, 40, 70]]) basalt(near, px, 210, w, h, n, rng, hot);
+  // Ossada do dragão
+  for (let i = 0; i < 5; i++) { const h = 116 - Math.abs(i - 1.6) * 13; rib(near, 556 + i * 25, 210, h, 0.9, bone, 10); }
+  for (let i = 0; i < 15; i++) limb(near, 540 + i * 9.5, 206 - Math.sin(i / 14 * 2.6) * 8, 5, 545 + i * 9.5, 206 - Math.sin(i / 14 * 2.6) * 8, 4, bone, 0.2);
+  for (const [px, h] of [[176, 26], [262, 18], [410, 30]]) { near.poly([px - 16, 210, px - 7, 210 - h * 0.7, px, 210 - h, px + 9, 210 - h * 0.5, px + 18, 210], stone(n, 7, 6, 0.4)); nearProps.push({ x: px, y: 196, glow: { radius: 40, color: hot, alpha: 0.24 } }); }
+  nearProps.push(...fire(c, 224, 203, 15, flame(15, c.fire, 3), 52, 0.4), ...fire(c, 440, 205, 21, flame(21, c.fire, 6), 62, 0.45), { x: 300, y: -4, strip: cage(60, 1.25, n), fps: 6 }, { x: 640, y: -4, strip: chain(92, n), fps: 6 });
+  mist(near, 166, 210, mix(c.haze, hot, 0.2), 0, 0.42);
+
+  // Placas de rocha fria sobre a lava
+  const play = tile(), lava = tile(), g = toneOf(mix(c.dark, c.haze, 0.13), c.light, 0.9), CW = 30, CH = 11, cols = TILE / CW;
+  for (let y = 0; y < VIEW_H - GROUND_Y; y++) {
+    const yy = y * (1 - y / 190); // perspectiva: as placas crescem para a câmera
+    for (let i = 0; i < TILE; i++) {
+      const gx = Math.floor(i / CW), gy = Math.floor(yy / CH);
+      let f1 = 9, f2 = 9, id = 0;
+      for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+        const q = (gx + a + cols) % cols, ox = gx + a + 0.15 + hash(q, gy + b + 40) * 0.7, oy = gy + b + 0.15 + hash(q + 99, gy + b + 40) * 0.7;
+        const d = Math.hypot(i / CW - ox, yy / CH - oy) + (hash(i >> 1, y) - 0.5) * 0.03;
+        if (d < f1) { f2 = f1; f1 = d; id = hash(q + 7, gy + b); } else if (d < f2) f2 = d;
+      }
+      const e = f2 - f1, heat = fbm(i / 60, y / 15 + 5, 3, 12), open = Math.max(0, heat - 0.47) * (0.42 + y / 130);
+      let color = at(g, 0.38 + (id - 0.5) * 0.24 + (fbm(i / 5, y / 2.4, 2, 144) - 0.5) * 0.36 - f1 * 0.1 + (e < 0.16 && e > 0.08 ? 0.14 : 0));
+      if (e < open) {
+        const t = e / open; color = t < 0.4 ? c.fire[1] : t < 0.72 ? c.fire[2] : c.fire[3];
+        lava.set(i, GROUND_Y + y, color, t < 0.7 ? 190 : 110);
+      } else if (e < 0.055) color = at(g, 0.02);
+      else if (e < open + 0.11 && open > 0.02) color = mix(color, c.fire[3], 0.42 * (1 - (e - open) / 0.11));
+      play.set(i, GROUND_Y + y, color);
+    }
+  }
+  for (let i = 0; i < TILE; i++) if (hash(i >> 2, 5) < 0.8) play.set(i, GROUND_Y - 1, at(g, 0.74));
+  relics(play, toneOf(haze(0.1), c.light, 1), [30, 96, 180, 330, 392, 500, 610, 690], rng);
+  bonfire(play, 268, GROUND_Y + 3, toneOf(haze(0.16), c.light, 1), c);
+  const playProps: Prop[] = [...fire(c, 268, GROUND_Y - 1, 16, flame(16, c.fire, 4), 60, 0.5)];
+  along(6, rng, (i) => playProps.push({ x: i, y: GROUND_Y + 14 + rng() * 34, sparks: { rate: 0.5, power: 30, colors: c.fire.slice(0, 4) }, breathe: 0.6, glow: { radius: 60, color: hot, alpha: 0.28, flat: 0.3 } }));
+
+  const front = tile(), f = toneOf(mix(c.dark, 0x000000, 0.66), hot, 0.5);
+  for (const [px, h] of [[30, 74], [210, 38], [400, 92], [590, 50]]) basalt(front, px, VIEW_H + 4, 66, h, f, rng);
+  for (const [px, h] of [[120, 50], [320, 30], [520, 60]]) front.poly([px, 0, px + 40, 0, px + 26, h * 0.5, px + 20, h], grain(f, 4, 12, 0.5));
+
+  return {
+    sky: sky(c, 0, rng),
+    back: [layer(high, 0.015, { drift: 3 }), layer(giant, 0.03, { props: giantProps }), layer(far, 0.12, { props: farProps }), layer(mid, 0.27, { props: midProps, fog: 0 }), layer(near, 0.55, { props: nearProps, fog: 1 }), layer(play, 1, { props: playProps }), layer(lava, 1, { pulse: 1.1 })],
+    front: [layer(front, 1.9)],
+    light: { x: CX + 2, y: 50, radius: 19, color: hot, strength: c.strength, rays: 0.4 }, orb: orb(c.orb, 19, c.fire[1]),
+    fog: { color: mix(c.haze, hot, 0.25), density: 0.42 }, particles: 'embers', embers: c.fire.slice(1, 4), tint: c.tint, heat: 1,
+    grade: { shadow: mix(c.dark, 0x180830, 0.4), light: c.light }, flyers: { crows: crowsOf(x, 0.1), dragon: dragon(haze(0.22), haze(0.62)) },
+    storm: c.fire[1],
+  };
+}
+
+const BUILDERS: Record<Scenery, (mood: number) => Scene> = { ramparts, swamp, cathedral: cathedralScene, abyss };
+/** `cycle` é a volta pelas quatro zonas: cada uma muda o céu, a luz e o arranjo das ruínas. */
+export const buildScene = (id: Scenery, cycle = 1): Scene => BUILDERS[id](moodOf(cycle));
