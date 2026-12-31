@@ -211,12 +211,13 @@ export function makePlace(place: Place): Float32Array<ArrayBuffer> {
   const rng = seeded(place.length * 71 + place.charCodeAt(0));
   const drift = (speed: number, phase: number) => (t: number) => 0.5 + 0.3 * Math.sin(t * speed + phase) + 0.2 * Math.sin(t * speed * 2.7 + phase * 3);
   const a = hiss(rng, 0.7, 'low'), b = hiss(rng, 6), c = crackle(rng, 1500, 2), d = crackle(rng, 3000, 1.5), x = drift(0.55, 1), y = drift(0.83, 4), hum = [new Wave(), new Wave(0.3), new Wave(0.6)];
+  const rain = hiss(rng, 0.7, 'high');
   const drops = Array.from({ length: 9 }, () => ({ at: rng() * 11, f: 700 + rng() * 900, w: new Wave() }));
   const frogs = Array.from({ length: 5 }, () => ({ at: rng() * 10, f: 95 + rng() * 70, n: 2 + Math.floor(rng() * 4), w: new Wave() }));
   const drip = (t: number) => drops.reduce((s, k) => { const u = t - k.at; return u > 0 && u < 0.3 ? s + k.w.sine(k.f * (1 + u * 3)) * decay(u, 0.035) : s; }, 0);
   const make: Record<Place, (t: number) => number> = {
     ramparts: (t) => a(260 + 420 * x(t)) * (0.4 + x(t)) + b(430 + 260 * y(t)) * y(t) ** 2 * 0.5,
-    swamp: (t) => a(300) * 0.35 + b(3900 + 300 * Math.sin(t * 9)) * (0.5 + 0.5 * Math.sin(t * 50)) * y(t) * 0.12 + drip(t) * 0.3
+    swamp: (t) => a(300) * 0.3 + rain(4600) * 0.045 + c(26) * 0.03 + b(3900 + 300 * Math.sin(t * 9)) * (0.5 + 0.5 * Math.sin(t * 50)) * y(t) * 0.12 + drip(t) * 0.3
       + frogs.reduce((s, k) => { const u = t - k.at; return u > 0 && u < k.n * 0.24 ? s + Math.tanh(k.w.sine(k.f) * 4) * Math.max(0, Math.sin((u % 0.24) / 0.16 * Math.PI)) * 0.16 : s; }, 0),
     cathedral: (t) => a(170) * 0.9 + (hum[0].sine(65.4) + hum[1].sine(98.2) * 0.5 + hum[2].sine(131.1) * 0.25) * 0.045 * (0.5 + x(t)) + b(900 + 700 * y(t)) * x(t) ** 3 * 0.12 + drip(t) * 0.05,
     abyss: (t) => a(110 + 60 * x(t)) * 2 + hum[0].sine(41 + x(t) * 3) * 0.12 + c(14) * 0.12 + d(5) * 0.1,

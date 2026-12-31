@@ -1,5 +1,5 @@
 // Palco em PixiJS: mostra a simulação, mas nunca a altera.
-import { Application, BitmapFont, BitmapText, Container, Sprite, Texture, TilingSprite } from 'pixi.js';
+import { Application, BitmapText, Container, Sprite, Texture, TilingSprite } from 'pixi.js';
 import 'pixi.js/unsafe-eval';
 import { GROUND_Y, VIEW_H, VIEW_W, buildScene, type Layer, type Scene } from '../art/scenery';
 import { heroLook, itemColor, lookKey } from '../art/dress';
@@ -14,7 +14,9 @@ import { LEGENDARY, itemName, type Item } from '../gear';
 import { Ambience } from './ambience';
 import { Effects, FX, SCALE, clamp, paletteOf, pick, rand, smooth, snap, type Caster, type Palette, type Particle } from './effects';
 import { AuraFilter, Ink } from './ink';
-import { FogFilter, GradeFilter } from './shaders';
+import { TEXT, installLetters, letters } from './letters';
+import { FigureLight, FinishFilter } from './light';
+import { FogFilter, RainFilter } from './shaders';
 import { makeTextures, pixelTexture, type Textures } from './textures';
 
 const HERO_SLOTS: [number, number][] = [[178, 18], [139, 30], [101, 15], [64, 26]];
@@ -66,11 +68,12 @@ class Actor implements Caster {
   /** Já caiu nesta luta; `downed` segura no chão quem está sendo reerguido. */
   fallen = false; downed = 0;
   readonly offset = Math.random() * 10;
+  private readonly thrown: Sprite;
   readonly facing: 1 | -1;
 
   styled = '';
 
-  constructor(public unit: Unit, look: Look, readonly key: string, tex: Textures, halo: Texture) {
+  constructor(public unit: Unit, look: Look, readonly key: string, tex: Textures, halo: Texture, flares: Container) {
     this.facing = unit.side === 'hero' ? 1 : -1;
     this.figure = new Figure(look, this.facing < 0);
     this.texture = pixelTexture(this.figure.draw(REST));
@@ -84,7 +87,10 @@ class Actor implements Caster {
     this.flash = this.copy();
     this.flash.blendMode = 'add';
     this.glow = new Sprite({ texture: halo, anchor: 0.5, tint: look.glow, blendMode: 'add' });
-    this.root.addChild(this.shadow, this.mirror, ...this.echoes, this.body, this.flash, this.glow);
+    this.thrown = this.copy();
+    this.thrown.tint = 0x05040a;
+    this.root.addChild(this.shadow, this.thrown, this.mirror, ...this.echoes, this.body, this.flash);
+    flares.addChild(this.glow);
     if (unit.elite) {
       const { name, color } = ELITES[unit.elite];
       this.addHalo(color);
@@ -136,7 +142,7 @@ class Actor implements Caster {
   }
 
   /** `redraw` falso só move o ator, sem refazer a pose. */
-  update(dt: number, time: number, scene: Scene, redraw: boolean, fx: Effects) {
+  update(dt: number, time: number, scene: Scene, redraw: boolean, fx: Effects, volume: boolean, sunX: number) {
     this.figure.rim = scene.light.color;
     if (this.attack >= 0) { this.attack += dt / ATTACK_TIME; if (this.attack >= 1) this.attack = -1; }
     if (this.cast >= 0) { this.cast += dt / CAST_TIME; if (this.cast >= 1) this.cast = -1; }
@@ -161,16 +167,22 @@ class Actor implements Caster {
     this.root.zIndex = this.y;
     this.body.tint = scene.tint;
     // O mesmo recorte serve ao clarão do golpe e à luz das magias próximas.
-    const struck = this.hit > 0.55, lit = struck ? null : fx.lightAt(this.x, this.y - this.height * 0.5);
+    const struck = this.hit > 0.55, lit = struck ? null : volume ? DARK : fx.lightAt(this.x, this.y - this.height * 0.5);
     this.flash.tint = lit ? lit.color : 0xffffff;
     this.flash.alpha = lit ? lit.power * 0.6 : 0.75;
     this.flash.visible = this.flash.alpha > 0.02;
     const [tx, ty] = this.figure.tip;
     const pulse = 0.85 + Math.sin(time * 9 + this.offset) * 0.1 + (this.cast >= 0 ? Math.sin(this.cast * Math.PI) * 1.6 : 0) + this.rage * 0.4;
-    this.glow.position.set((tx - this.figure.ox) * this.facing, ty - this.figure.oy);
+    this.glow.position.set(this.root.x + (tx - this.figure.ox) * this.facing, this.root.y + ty - this.figure.oy);
+    this.glow.visible = this.root.visible;
     this.glow.scale.set(0.21 * pulse * this.size);
     this.glow.alpha = (this.ranged || this.cast >= 0 ? 0.6 : this.look.flare !== undefined ? 0.5 : 0.22) * (1 - this.dissolve);
     this.shadow.alpha = 0.55 * (1 - this.dissolve);
+    // O astro fica ao fundo: a sombra cai para a frente e se abre para longe dele.
+    const lean = Math.max(-1.05, Math.min(1.05, (this.x - sunX) / 190));
+    this.thrown.skew.x = lean;
+    this.thrown.scale.y = -0.42 / Math.cos(lean);
+    this.thrown.alpha = (0.3 + 0.45 * scene.light.strength) * (1 - this.dissolve);
 
     // Rastros do avanço
     this.echoes.forEach((e, i) => {
@@ -230,18 +242,17 @@ class Actor implements Caster {
 
   destroy() {
     this.root.destroy({ children: true });
+    this.glow.destroy();
     this.halo?.filter.destroy();
     this.label?.destroy();
     this.texture.destroy(true);
   }
 }
 
-/** Uma só fonte para todos os textos: sem instalar, o Pixi criaria um atlas novo a cada texto. */
-const TEXT = { fontFamily: 'letras-da-cena', fontSize: 30 } as const;
-const installFont = () => BitmapFont.install({
-  name: TEXT.fontFamily, chars: [[' ', '~'], ['À', 'ÿ'], '’–—…'], padding: 8, textureStyle: { scaleMode: 'linear' },
-  style: { fontFamily: 'Georgia', fontSize: 44, fontWeight: 'bold', fill: 0xffffff, stroke: { color: 0x08060a, width: 8, join: 'round' } },
-});
+const DARK = { color: 0, power: 0 };
+/** Quanto o chão de cada lugar espelha a luz. */
+const WET: Record<Scenery, number> = { ramparts: 1.3, swamp: 1.7, cathedral: 1.9, abyss: 0.9 };
+
 
 export class Stage {
   private readonly tex = makeTextures();
@@ -255,7 +266,11 @@ export class Stage {
   private readonly hud = new Ink();
   private readonly texts = new Container();
   private readonly fogs = [new FogFilter(1.3), new FogFilter(7.1), new FogFilter(3.7)];
-  private readonly grade = new GradeFilter();
+  private readonly grade = new FinishFilter();
+  private readonly figures = new FigureLight();
+  private readonly rain = new RainFilter();
+  /** Clarões das armas: somam luz por cima das figuras, fora do volume delas. */
+  private readonly flares = new Container();
   private readonly calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   private readonly ambience = new Ambience(this.tex, this.calm);
   private readonly layerTextures = new Map<HTMLCanvasElement, Texture>();
@@ -295,6 +310,7 @@ export class Stage {
   private frame = 0;
   /** Média móvel, em ms, de quanto custaria redesenhar todos os atores num quadro. */
   private drawCost = 0;
+  private readonly sun = { x: 0, y: 0 };
   private pointer = { x: 0, y: 0, tx: 0, ty: 0 };
   private readonly fx = new Effects({
     jolt: (power, dx = 0) => { this.shake = Math.max(this.shake, power * 0.6); if (dx) this.kick = dx * 1.4; },
@@ -307,10 +323,11 @@ export class Stage {
     const root = new Container({ scale: SCALE });
     const world = new Container();
     for (const s of [this.shade, this.glare]) { s.position.set(-40, -40); s.setSize(VIEW_W + 80, VIEW_H + 80); }
-    this.camera.addChild(this.backdrop, this.shade, this.fx.back, this.actorsLayer, this.fx.front, this.foreground, this.glare);
+    this.camera.addChild(this.backdrop, this.shade, this.fx.back, this.actorsLayer, this.flares, this.fx.front, this.foreground, this.glare);
     world.addChild(this.camera);
     world.filters = [this.grade];
     world.filterArea = app.screen;
+    this.applyQuality(2);
     root.addChild(world, this.hud.mesh);
     app.stage.addChild(root, this.texts);
 
@@ -329,7 +346,7 @@ export class Stage {
     app.canvas.setAttribute('role', 'img');
     app.canvas.setAttribute('aria-label', 'Cena do combate');
     host.prepend(app.canvas);
-    installFont();
+    await installLetters();
     return new Stage(app, game);
   }
 
@@ -360,7 +377,7 @@ export class Stage {
 
     const { light } = scene;
     const color = light.color;
-    const rays = new Sprite({ texture: this.tex.rays, anchor: 0.5, tint: color, blendMode: 'add', alpha: light.rays * light.strength, scale: 1.7 });
+    const rays = new Sprite({ texture: this.tex.rays, anchor: 0.5, tint: color, blendMode: 'add', alpha: light.rays * light.strength * 0.55, scale: 1.7 });
     const glow = new Sprite({ texture: this.tex.halo, anchor: 0.5, tint: color, blendMode: 'add', scale: light.radius / 13 });
     const orb = new Sprite({ texture: this.layerTexture(scene.orb), anchor: 0.5 });
     this.halo = { glow, rays, orb };
@@ -394,6 +411,17 @@ export class Stage {
       if (layer.fog !== undefined) fog(layer.fog, this.backdrop);
     });
     fog(2, this.foreground);
+    if (id === 'swamp') {
+      const quad = new Sprite(Texture.WHITE);
+      quad.setSize(VIEW_W, VIEW_H);
+      quad.filters = [this.rain];
+      quad.visible = this.quality > 0;
+      this.shower = quad;
+      this.foreground.addChild(quad);
+    }
+    this.figures.u.uSunColor.set(rgb(scene.light.color));
+    this.figures.u.uShade.set(rgb(scene.grade.shadow));
+    this.grade.u.uWet = WET[id];
     scene.front.forEach((l) => add(l, true));
 
     for (const p of this.particles) if (p.depth >= 0) p.life = 0;
@@ -430,6 +458,10 @@ export class Stage {
       f.u.uDensity = scene.fog.density * [1.25, 1.1, 0.75][i];
       f.u.uBand.set([[0.32, 0.72], [0.45, 0.78], [0.68, 0.95]][i]);
     });
+
+    Object.assign(this.rain.u, { uTime: this.calm ? 0 : this.time % 600, uScroll: this.scroll });
+    this.sun.x = lx;
+    this.sun.y = ly;
 
     const target = this.battle?.phase === 'fight' ? 1.09 : 1.05;
     this.zoom += (target - this.zoom) * Math.min(1, dt * 1.6);
@@ -500,8 +532,9 @@ export class Stage {
     if (old) old.life = 0;
     if (this.floats.length > 26) return;
     const t = this.spare.pop() ?? new BitmapText({ text: '', anchor: 0.5, style: TEXT });
-    const real = size * this.type;
+    const face = letters(text, size * this.type), real = face.fontSize;
     t.text = text;
+    t.style.fontFamily = face.fontFamily;
     t.style.fontSize = real;
     t.scale.set(1);
     t.tint = color;
@@ -753,7 +786,7 @@ export class Stage {
         actor.unit = unit;
         actor.dash += actor.homeX - x; // desliza até a nova posição
       } else {
-        actor = new Actor(unit, look, key, this.tex, this.fx.halo);
+        actor = new Actor(unit, look, key, this.tex, this.fx.halo, this.flares);
         if (unit.side === 'hero' && !first) actor.dissolve = 1;
         this.actorsLayer.addChild(actor.root);
         if (actor.label) this.texts.addChild(actor.label);
@@ -837,7 +870,7 @@ export class Stage {
       a.dissolve = clamp(a.dissolve + dt * (dead ? (unit.boss ? 0.95 : a.downed ? 2.6 : 1.3) : -2));
       if (dead) this.shed(a, dt);
       if (unit.side === 'enemy') a.homeX = slot + ahead;
-      a.update(dt, this.time, this.scene, (this.frame + i) % every === 0, fx);
+      a.update(dt, this.time, this.scene, (this.frame + i) % every === 0, fx, this.quality > 0, this.sun.x);
       a.homeX = slot;
       if (a.pending <= 0) a.bar = unit.hp / unit.maxHp;
       a.shownHp = Math.max(a.bar, a.shownHp + (a.bar - a.shownHp) * Math.min(1, dt * 4));
@@ -848,7 +881,7 @@ export class Stage {
     this.ghosts = this.ghosts.filter((a) => {
       a.homeX -= moved;
       a.dissolve = clamp(a.dissolve + dt * (a.unit.boss ? 1.1 : 1.6));
-      a.update(dt, this.time, this.scene, true, fx);
+      a.update(dt, this.time, this.scene, true, fx, this.quality > 0, this.sun.x);
       this.shed(a, dt);
       if (a.dissolve < 1) return true;
       a.destroy();
@@ -862,6 +895,8 @@ export class Stage {
       if (boss) { this.cue('arrive', boss.x); fx.arrive(boss, paletteOf(boss.look.glow)); }
     } else if (boss && !this.arrived && Math.floor(this.march / 0.42) !== Math.floor((this.march - dt) / 0.42)) { this.shake = Math.max(this.shake, 1.6); this.cue('quake', VIEW_W, 0.7); }
 
+    this.shine();
+    this.measure(real);
     fx.flush(this.app.renderer);
     this.drawBars(ahead < 60);
     this.moveTexts(dt);
@@ -878,6 +913,49 @@ export class Stage {
     this.fade = clamp(this.fade + dt * (fading ? 1.8 : -1.1));
     this.pain = Math.max(0, this.pain - dt * 0.9);
     Object.assign(this.grade.u, { uTime: this.time % 1000, uHeat: this.calm ? 0 : this.scene.heat, uPain: this.pain, uFade: this.fade });
+  }
+
+  /** Entrega às lentes onde estão o astro, as magias e as armas acesas neste quadro. */
+  private shine() {
+    const { figures, grade, camera, scene, fx } = this, k = camera.scale.x * SCALE;
+    if (this.quality === 0) return;
+    const [sx, sy] = this.toScreen(this.sun.x, this.sun.y);
+    grade.sun(sx / (VIEW_W * SCALE), sy / (VIEW_H * SCALE));
+    grade.u.uGround = this.toScreen(0, GROUND_Y)[1] / (VIEW_H * SCALE);
+    grade.u.uShaft = 0.9 + scene.light.rays * scene.light.strength;
+    figures.u.uPixel = k;
+    figures.u.uSun.set([sx, sy, scene.light.strength]);
+    figures.clear();
+    for (const l of fx.lights) figures.lamp(...this.toScreen(l.x, l.y), l.r * 1.9 * k, l.color, fx.glowOf(l) * 1.25);
+    for (const a of this.actors) if ((a.ranged || a.look.flare !== undefined) && a.dissolve < 0.3) {
+      figures.lamp(...this.toScreen(...a.tip), 46 * a.size * k, a.look.flare ?? a.look.glow, 0.5 + Math.sin(this.time * 9 + a.offset) * 0.07);
+    }
+  }
+
+  /** 2 é tudo ligado; 0 dispensa volume, brilho em camadas e chuva. */
+  private quality: 0 | 2 = 2;
+  private shower?: Sprite;
+  private pinned = false;
+  private slowFrames = 0;
+  /** `auto` deixa a cena se aliviar sozinha quando o aparelho não acompanha. */
+  setQuality(choice: 'auto' | 'high' | 'light') {
+    this.pinned = choice !== 'auto';
+    this.slowFrames = 0;
+    this.applyQuality(choice === 'light' ? 0 : 2);
+  }
+  private applyQuality(quality: 0 | 2) {
+    this.quality = quality;
+    this.grade.lean = quality === 0;
+    this.grade.u.uGlow = quality ? 1 : 0;
+    if (!quality) this.grade.u.uShaft = 0;
+    this.actorsLayer.filters = quality ? [this.figures] : [];
+    if (this.shower && !this.shower.destroyed) this.shower.visible = quality > 0;
+  }
+  private measure(real: number) {
+    if (this.pinned || !this.quality || document.hidden) return;
+    // Uns quatro segundos abaixo de 27 quadros: melhor fluido do que enfeitado.
+    this.slowFrames = Math.max(0, this.slowFrames + (real > 0.037 ? real : -real * 2));
+    if (this.slowFrames > 4) this.applyQuality(0);
   }
 
   /** Alguém cai: o chefe leva a cena junto. */
@@ -973,7 +1051,7 @@ export class Stage {
       if (elite) for (const [ex, d] of [[x - 1, -1], [x + w + 1, 1]]) { const m = y + h / 2; hud.tri(ex, m - 4, ex, m + 4, ex + d * 5, m, 0x08060a); hud.tri(ex, m - 2.5, ex, m + 2.5, ex + d * 3, m, elite); }
       if (kinds.length) this.fx.icons(hud, kinds, cx, y - 10 - (u.shield > 0 ? 1 : 0), iconColor);
       if (a.label) {
-        a.label.style.fontSize !== 19 * type && (a.label.style.fontSize = 19 * type);
+        a.label.style.fontSize !== 21 * type && (a.label.style.fontSize = 21 * type);
         a.label.position.set(Math.round(sx), (y - 4 - type * 2.6 - (kinds.length ? 9 : 0)) * SCALE);
       }
     }

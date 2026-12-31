@@ -6,7 +6,7 @@ import { portraitScene } from './art/scenery';
 import type { SfxName } from './audio/samples';
 import { Sound } from './audio/sound';
 import type { ThemeId } from './audio/score';
-import { openMixer, speaker } from './mixer';
+import { openMixer, readQuality, speaker } from './mixer';
 import { DANGERS, openCodex } from './codex';
 import { HEROES, HERO_IDS, MAX_PARTY, STAGES_PER_ZONE, type HeroId } from './data';
 import {
@@ -318,7 +318,7 @@ const visitShrine = () => openShrine(game, () => { save(); refresh(); }, askRebi
 $('open-shrine').onclick = visitShrine;
 const drawSpeaker = () => { $('open-sound').innerHTML = speaker(sound.mix.on); };
 drawSpeaker();
-$('open-sound').onclick = () => openMixer(sound, drawSpeaker);
+$('open-sound').onclick = () => openMixer(sound, drawSpeaker, (q) => stage?.setQuality(q));
 $('open-codex').onclick = () => openCodex(game);
 $('step').onclick = () => openStages(game, () => { save(); refresh(); });
 $('push').onclick = () => { setPushing(game, !game.save.pushing); refresh(); };
@@ -343,7 +343,7 @@ setInterval(save, 10_000);
 addEventListener('pagehide', save);
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 
-Stage.create($('stage'), game).then((s) => { stage = s; s.onCue = sound.play; }, (error) => {
+Stage.create($('stage'), game).then((s) => { stage = s; s.onCue = sound.play; s.setQuality(readQuality()); }, (error) => {
   console.error(error);
   banner('Sem imagem', 'Este navegador não oferece WebGL. O grupo segue lutando mesmo assim.');
 });

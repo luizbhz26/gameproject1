@@ -231,7 +231,7 @@ export class Effects {
     });
   }
 
-  private glowOf(l: Light) { const u = l.life / l.max; return l.power * Math.min(1, u * 1.6, (1 - u) * 14 + 0.3) * (0.9 + Math.sin(this.time * 31 + l.max * 9) * 0.1); }
+  glowOf(l: Light) { const u = l.life / l.max; return l.power * Math.min(1, u * 1.6, (1 - u) * 14 + 0.3) * (0.9 + Math.sin(this.time * 31 + l.max * 9) * 0.1); }
 
   /** Clarão que tinge o chão e quem estiver por perto. */
   light(x: number, y: number, r: number, color: number, life: number, power = 1) {

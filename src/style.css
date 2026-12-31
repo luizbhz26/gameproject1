@@ -155,6 +155,8 @@ h4 { margin: 12px 0 2px; font: 700 16px var(--title); color: var(--ash); }
 #codex .tabs + p { margin-top: 12px; }
 
 #sound { width: min(420px, calc(100% - 24px)); }
+#sound h3 { margin: 12px 0 8px; font-size: 17px; }
+#sound .lore { margin-top: 8px; font-size: 15px; }
 #sound-on { width: 100%; margin: 14px 0 6px; }
 .fader { display: grid; grid-template-columns: 82px 1fr 48px; gap: 10px; align-items: center; min-height: 48px; }
 .fader input { width: 100%; height: 32px; accent-color: var(--blood-lit); }

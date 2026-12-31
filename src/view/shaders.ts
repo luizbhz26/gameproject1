@@ -1,6 +1,6 @@
 import { Filter, GlProgram } from 'pixi.js';
 
-const vertex = `
+export const vertex = `
 in vec2 aPosition;
 out vec2 vTextureCoord;
 out vec2 vUv;
@@ -18,7 +18,7 @@ void main(void) {
   vSpan = uOutputFrame.zw * uInputSize.zw;
 }`;
 
-const noise = `
+export const noise = `
 float hash(vec2 p) { p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
 float vnoise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
@@ -61,49 +61,43 @@ void main(void) {
   get u() { return this.resources.fog.uniforms as { uTime: number; uScroll: number; uDensity: number; uColor: Float32Array; uBand: Float32Array }; }
 }
 
-/** Acabamento: calor, luz que vaza dos pontos claros, cor das sombras, vinheta e granulação. */
-export class GradeFilter extends Filter {
+/** Chuva fina em três profundidades, com respingos no chão. */
+export class RainFilter extends Filter {
   constructor() {
     super({
       glProgram: GlProgram.from({
-        name: 'acabamento', vertex, fragment: `
-in vec2 vTextureCoord;
+        name: 'chuva', vertex, fragment: `
 in vec2 vUv;
-in vec2 vSpan;
 out vec4 finalColor;
-uniform sampler2D uTexture;
-uniform float uTime; uniform float uHeat; uniform float uPain; uniform float uFade; uniform vec3 uShadow; uniform vec3 uLight;
+uniform float uTime; uniform float uScroll; uniform vec3 uColor;
 ${noise}
-vec3 bright(vec2 uv, vec2 offset) {
-  vec3 c = texture(uTexture, clamp(uv + offset / vec2(480.0, 260.0) * vSpan, vec2(0.0), vSpan)).rgb;
-  return c * smoothstep(0.55, 0.95, max(c.r, max(c.g, c.b)));
-}
 void main(void) {
-  vec2 uv = vTextureCoord;
-  float wave = sin(floor(vUv.y * 260.0) * 0.32 + uTime * 5.0) * 0.0011 * uHeat * smoothstep(0.85, 0.35, vUv.y);
-  uv.x += wave;
-  vec3 c = texture(uTexture, uv).rgb;
-  // Oito amostras em dois anéis bastam para um halo suave.
-  vec3 bloom = bright(uv, vec2(2.5, 1.0)) + bright(uv, vec2(-2.5, -1.0)) + bright(uv, vec2(-1.0, 2.5)) + bright(uv, vec2(1.0, -2.5));
-  bloom += 0.6 * (bright(uv, vec2(5.5, -5.0)) + bright(uv, vec2(-5.5, 5.0)) + bright(uv, vec2(5.0, 5.5)) + bright(uv, vec2(-5.0, -5.5)));
-  c += bloom * 0.036;
-  float lum = dot(c, vec3(0.3, 0.59, 0.11));
-  c = mix(vec3(lum), c, 0.96);
-  c += (uShadow - 0.1) * 0.22 * (1.0 - smoothstep(0.0, 0.45, lum));
-  c *= mix(vec3(1.0), uLight * 1.08, 0.16 * smoothstep(0.35, 0.95, lum));
-  c = mix(c, c * c * (3.0 - 2.0 * c), 0.3);
-  vec2 q = vUv - vec2(0.5, 0.54);
-  float v = 1.0 - smoothstep(0.3, 0.84, length(q * vec2(1.0, 0.96)));
-  c *= mix(0.4, 1.0, v);
-  c = mix(c, vec3(0.45, 0.02, 0.03), (1.0 - v) * uPain);
-  c += (hash(floor(vUv * vec2(480.0, 260.0)) + floor(uTime * 12.0)) - 0.5) * 0.014;
-  finalColor = vec4(clamp(c, 0.0, 1.0) * (1.0 - uFade), 1.0);
+  vec2 px = floor(vUv * vec2(480.0, 260.0));
+  float a = 0.0;
+  for (int i = 0; i < 3; i++) {
+    float f = float(i), near = 1.0 + f * 0.7;
+    float x = floor(px.x + px.y * 0.16 + uScroll * (0.5 + f * 0.5));
+    float gap = 5.0 + f * 6.0, col = floor(x / gap);
+    float at = floor(hash(vec2(col, f + 3.0)) * gap);
+    float y = px.y - uTime * (260.0 + 130.0 * f) + hash(vec2(col, f)) * 400.0;
+    float len = 90.0 + 40.0 * f, seg = floor(y / len);
+    float drop = step(fract(y / len), 0.09 + 0.05 * f) * step(hash(vec2(col, seg)), 0.55);
+    a += drop * step(abs(mod(x, gap) - at), 0.5) * (0.13 + 0.07 * f);
+  }
+  // Cada respingo é um anel de poucos pixels que abre e some.
+  float ground = px.y - 205.0;
+  if (ground > 0.0) {
+    vec2 size = vec2(15.0, 7.0), p = vec2(px.x + floor(uScroll), ground), cell = floor(p / size);
+    float t = uTime * 1.7 + hash(cell) * 7.0, k = fract(t), pick = hash(cell + floor(t) * 1.7);
+    vec2 q = p - (cell + 0.5) * size - vec2((pick - 0.5) * 6.0, 0.0);
+    float r = length(q * vec2(1.0, 2.4));
+    a += step(pick, 0.5) * step(abs(r - k * 6.0), 0.7) * (1.0 - k) * 0.42;
+  }
+  a = min(a, 0.6);
+  finalColor = vec4(uColor * a, a * 0.6);
 }` }),
-      resources: { grade: {
-        uTime: { value: 0, type: 'f32' }, uHeat: { value: 0, type: 'f32' }, uPain: { value: 0, type: 'f32' }, uFade: { value: 0, type: 'f32' },
-        uShadow: { value: new Float32Array([0.1, 0.1, 0.1]), type: 'vec3<f32>' }, uLight: { value: new Float32Array([1, 1, 1]), type: 'vec3<f32>' },
-      } },
+      resources: { rain: { uTime: { value: 0, type: 'f32' }, uScroll: { value: 0, type: 'f32' }, uColor: { value: new Float32Array([0.75, 0.88, 0.8]), type: 'vec3<f32>' } } },
     });
   }
-  get u() { return this.resources.grade.uniforms as { uTime: number; uHeat: number; uPain: number; uFade: number; uShadow: Float32Array; uLight: Float32Array }; }
+  get u() { return this.resources.rain.uniforms as { uTime: number; uScroll: number }; }
 }
