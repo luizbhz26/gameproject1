@@ -8,8 +8,9 @@ import { BALANCE, STATUS, type Scenery, type SkillFx } from '../data';
 import { zoneOf, type Battle, type Game, type GameEvent, type Unit } from '../engine';
 import { compact } from '../format';
 import { itemName, type Item } from '../gear';
+import { Ambience } from './ambience';
 import { FogFilter, GradeFilter } from './shaders';
-import { makeTextures, pixelTexture } from './textures';
+import { makeTextures, pixelTexture, type Textures } from './textures';
 
 const SCALE = 3;
 const HERO_SLOTS: [number, number][] = [[178, 18], [139, 30], [101, 15], [64, 26]];
@@ -40,7 +41,6 @@ interface Particle {
 interface Effect { time: number; duration: number; draw: (g: Graphics, p: number) => void }
 interface Floating { text: BitmapText; x: number; y: number; vx: number; vy: number; life: number; max: number }
 interface Timer { at: number; run: () => void }
-type Textures = ReturnType<typeof makeTextures>;
 
 class Actor {
   readonly root = new Container();
@@ -151,13 +151,14 @@ export class Stage {
   private readonly texts = new Container();
   private readonly fogs = [new FogFilter(1.3), new FogFilter(7.1), new FogFilter(3.7)];
   private readonly grade = new GradeFilter();
-  private readonly scenes = new Map<Scenery, Scene>();
+  private readonly calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  private readonly ambience = new Ambience(this.tex, this.calm);
   private readonly layerTextures = new Map<HTMLCanvasElement, Texture>();
 
   private scene!: Scene;
-  private sceneId?: Scenery;
-  private layers: { sprite: TilingSprite; layer: Layer; front: boolean }[] = [];
-  private halo?: { glow: Sprite; rays: Sprite };
+  private sceneId?: string;
+  private layers: { sprite: TilingSprite; layer: Layer; front: boolean; group: ReturnType<Ambience['attach']> }[] = [];
+  private halo?: { glow: Sprite; rays: Sprite; orb: Sprite };
   private actors: Actor[] = [];
   private ghosts: Actor[] = [];
   private battle?: Battle;
@@ -182,7 +183,6 @@ export class Stage {
   /** Média móvel, em ms, de quanto custaria redesenhar todos os atores num quadro. */
   private drawCost = 0;
   private pointer = { x: 0, y: 0, tx: 0, ty: 0 };
-  private readonly calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   private constructor(app: Application, private readonly game: Game) {
     const root = new Container({ scale: SCALE });
@@ -218,13 +218,18 @@ export class Stage {
     return t;
   }
 
-  private setScene(id: Scenery) {
-    this.sceneId = id;
-    let scene = this.scenes.get(id);
-    if (!scene) this.scenes.set(id, (scene = buildScene(id)));
-    this.scene = scene;
-    for (const c of [this.backdrop, this.foreground]) for (const child of c.removeChildren()) child.destroy();
+  private setScene(id: Scenery, cycle: number) {
+    this.sceneId = `${id}${cycle}`;
+    this.ambience.detach();
+    for (const c of [this.backdrop, this.foreground]) for (const child of c.removeChildren()) child.destroy({ children: true });
+    for (const t of this.layerTextures.values()) t.destroy(true);
+    this.layerTextures.clear();
+    const scene = this.scene = buildScene(id, cycle);
     this.layers = [];
+    this.scroll = 0;
+    const rgb = (c: number) => [(c >> 16) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255];
+    this.grade.u.uShadow.set(rgb(scene.grade.shadow));
+    this.grade.u.uLight.set(rgb(scene.grade.light));
 
     const sky = new Sprite(this.layerTexture(scene.sky));
     sky.x = -20;
@@ -232,21 +237,17 @@ export class Stage {
 
     const { light } = scene;
     const color = light.color;
-    const rays = new Sprite({ texture: this.tex.rays, anchor: 0.5, tint: color, blendMode: 'add', alpha: 0.5 * light.strength, scale: 1.7 });
-    const glow = new Sprite({ texture: this.tex.halo, anchor: 0.5, tint: color, blendMode: 'add', alpha: 0.7 * light.strength, scale: light.radius ? light.radius / 14 : 3.5 });
-    this.halo = { glow, rays };
-    this.backdrop.addChild(glow, rays);
-    if (light.radius) {
-      const disc = new Sprite({ texture: this.tex.disc, anchor: 0.5, tint: color });
-      disc.setSize(light.radius * 2, light.radius * 2);
-      disc.position.set(light.x, light.y);
-      this.backdrop.addChild(disc);
-    }
+    const rays = new Sprite({ texture: this.tex.rays, anchor: 0.5, tint: color, blendMode: 'add', alpha: light.rays * light.strength, scale: 1.7 });
+    const glow = new Sprite({ texture: this.tex.halo, anchor: 0.5, tint: color, blendMode: 'add', scale: light.radius / 13 });
+    const orb = new Sprite({ texture: this.layerTexture(scene.orb), anchor: 0.5 });
+    this.halo = { glow, rays, orb };
+    this.ambience.begin(scene);
+    this.ambience.addStorm(this.backdrop);
 
     const fog = (index: number, parent: Container) => {
       const filter = this.fogs[index];
       const c = scene.fog.color;
-      filter.u.uColor.set([(c >> 16) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255]);
+      filter.u.uColor.set(rgb(c));
       const quad = new Sprite(Texture.WHITE);
       quad.setSize(VIEW_W, VIEW_H);
       quad.filters = [filter];
@@ -255,15 +256,19 @@ export class Stage {
     const add = (layer: Layer, front: boolean) => {
       const sprite = new TilingSprite({ texture: this.layerTexture(layer.canvas), width: VIEW_W + 40, height: VIEW_H });
       sprite.x = -20;
-      (front ? this.foreground : this.backdrop).addChild(sprite);
-      this.layers.push({ sprite, layer, front });
+      const parent = front ? this.foreground : this.backdrop;
+      parent.addChild(sprite);
+      if (layer.pulse) sprite.blendMode = 'add';
+      const props = new Container();
+      parent.addChild(props);
+      this.layers.push({ sprite, layer, front, group: this.ambience.attach(layer.props ?? [], props) });
     };
-    const { back } = scene;
-    back.forEach((layer, i) => {
+    scene.back.forEach((layer, i) => {
       add(layer, false);
-      // Névoa entre os planos: atrás do plano médio e atrás do próximo.
-      if (i === back.length - 4) fog(0, this.backdrop);
-      if (i === back.length - 2) fog(1, this.backdrop);
+      if (i === 0) this.backdrop.addChild(glow, rays, orb);
+      // As aves passam entre a construção gigante e o resto.
+      if (i === 1) this.ambience.addSky(this.backdrop);
+      if (layer.fog !== undefined) fog(layer.fog, this.backdrop);
     });
     fog(2, this.foreground);
     scene.front.forEach((l) => add(l, true));
@@ -272,7 +277,7 @@ export class Stage {
     for (let i = 0; i < 70; i++) this.ambient(true);
   }
 
-  private moveScene(dt: number) {
+  private moveScene(dt: number, moved: number) {
     const { pointer, scene } = this;
     const k = Math.min(1, dt * 3);
     pointer.x += (pointer.tx - pointer.x) * k;
@@ -280,16 +285,19 @@ export class Stage {
     // Mesmo parada, a câmera respira: a profundidade nunca some.
     const swayX = this.calm ? 0 : Math.sin(this.time * 0.33) * 9 + pointer.x * 9;
     const swayY = this.calm ? 0 : Math.sin(this.time * 0.47) * 1.6 + pointer.y * 3;
-    for (const { sprite, layer, front } of this.layers) {
+    for (const { sprite, layer, front, group } of this.layers) {
       // O chão e os personagens ficam no mesmo plano, então o balanço é relativo a eles.
       sprite.tilePosition.x = snap(-(this.scroll * layer.depth + swayX * (layer.depth - 1) * 0.9 + (layer.drift ?? 0) * this.time));
       sprite.y = snap(-swayY * (layer.depth - 1));
       if (front) sprite.alpha = this.veil;
+      if (layer.pulse) sprite.alpha = this.calm ? 0.3 : 0.3 + Math.sin(this.time * layer.pulse) * 0.22;
+      this.ambience.moveGroup(group, sprite.tilePosition.x, sprite.y, this.time, dt, front ? this.veil : 1);
     }
+    this.ambience.update(this.time, dt, moved);
     const { light } = scene;
-    const lx = light.x + swayX * 0.5, ly = light.y + swayY * 0.6;
-    for (const s of [this.halo!.glow, this.halo!.rays]) s.position.set(lx, ly);
-    this.halo!.rays.rotation = this.time * 0.02;
+    const lx = light.x + swayX * 0.9, ly = light.y + swayY;
+    for (const s of [this.halo!.glow, this.halo!.rays, this.halo!.orb]) s.position.set(lx, ly);
+    this.halo!.rays.rotation = this.calm ? 0 : this.time * 0.02;
     this.halo!.glow.alpha = (0.62 + Math.sin(this.time * 1.3) * 0.06) * light.strength;
 
     this.fogs.forEach((f, i) => {
@@ -348,7 +356,7 @@ export class Stage {
         this.spawn({ x, y: anywhere ? rand(0, VIEW_H) : -4, vx: rand(-14, -3) * depth, vy: rand(6, 13) * depth, life: rand(9, 18), size, depth, wobble: 14 }, pick([0xe8f0ff, 0xa8c0f0, 0x6880b8]), false);
         break;
       case 'embers':
-        this.spawn({ x, y: anywhere ? rand(0, VIEW_H) : VIEW_H + 3, vx: rand(-10, 12), vy: rand(-46, -16) * depth, life: rand(3, 7), size, depth, wobble: 20 }, pick([0xffe090, 0xff9030, 0xe04c10]));
+        this.spawn({ x, y: anywhere ? rand(0, VIEW_H) : VIEW_H + 3, vx: rand(-10, 12), vy: rand(-46, -16) * depth, life: rand(3, 7), size, depth, wobble: 20 }, pick(this.scene.embers ?? [0xffe090, 0xff9030, 0xe04c10]));
         break;
     }
   }
@@ -533,9 +541,9 @@ export class Stage {
     this.march = 0;
     this.impact.clear();
 
-    const { zone } = zoneOf(save.stage);
-    if (zone.scenery !== this.sceneId) {
-      this.setScene(zone.scenery);
+    const { zone, cycle } = zoneOf(save.stage);
+    if (`${zone.scenery}${cycle}` !== this.sceneId) {
+      this.setScene(zone.scenery, cycle);
       this.fade = 1;
       for (const g of this.ghosts) g.destroy();
       this.ghosts = [];
@@ -620,7 +628,7 @@ export class Stage {
     const pace = clamp(moved / dt / 75);
     this.veil += ((ahead > 25 ? 1 : 0) - this.veil) * Math.min(1, dt * 4);
 
-    this.moveScene(dt);
+    this.moveScene(dt, moved);
     this.moveParticles(dt, moved);
 
     const started = performance.now();

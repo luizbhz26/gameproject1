@@ -3,18 +3,23 @@
 <div id="f"></div><div id="s"></div>
 <script type="module">
 import { Figure, LOOKS, REST } from '/src/art/figures.ts';
-import { buildScene, VIEW_W, VIEW_H } from '/src/art/scenery.ts';
+import { buildScene, portraitScene, zoneBackdrop, VIEW_W, VIEW_H } from '/src/art/scenery.ts';
 const f = document.getElementById('f'), s = document.getElementById('s');
 const only = new URLSearchParams(location.search);
 const poses = [REST, { ...REST, time: .25, walk: 1 }, { ...REST, attack: .28 }, { ...REST, attack: .47 }, { ...REST, cast: .6 }];
-if (!only.has('cenas')) for (const [id, look] of Object.entries(LOOKS)) for (const p of look.scale > 2 ? [REST, poses[3]] : poses) {
+if (!only.has('cenas') && !only.has('retratos')) for (const [id, look] of Object.entries(LOOKS)) for (const p of look.scale > 2 ? [REST, poses[3]] : poses) {
   const c = new Figure(look).draw(p); c.style.width = c.width * 2 + 'px'; c.title = id; f.append(c);
 }
 if (only.has('cenas')) for (const id of ['ramparts', 'swamp', 'cathedral', 'abyss']) {
-  const sc = buildScene(id), c = document.createElement('canvas'); c.width = VIEW_W; c.height = VIEW_H; c.style.width = '940px';
+  const sc = buildScene(id, +(only.get('ciclo') || 1)), c = document.createElement('canvas'); c.width = VIEW_W; c.height = VIEW_H; c.style.width = '940px';
   const g = c.getContext('2d'); g.drawImage(sc.sky, 0, 0);
-  for (const l of [...sc.back, ...sc.front]) g.drawImage(l.canvas, 0, 0);
+  [...sc.back, ...sc.front].forEach((l, i) => {
+    if (i === 1) g.drawImage(sc.orb, sc.light.x - sc.orb.width / 2 | 0, sc.light.y - sc.orb.height / 2 | 0);
+    g.globalAlpha = l.pulse ? 0.4 : 1; g.drawImage(l.canvas, 0, 0); g.globalAlpha = 1;
+    for (const { strip: t, x, y } of l.props ?? []) if (t) g.drawImage(t.canvas, 0, 0, t.w, t.h, x - t.ox | 0, y - t.oy | 0, t.w, t.h);
+  });
   s.append(c);
 }
+if (only.has('retratos')) for (const c of [...['knight', 'priestess', 'pyromancer', 'huntress', 'necromancer', 'executioner'].map(portraitScene), ...['ramparts', 'swamp', 'cathedral', 'abyss'].map(zoneBackdrop)]) { c.style.width = '276px'; s.append(c); }
 document.title = 'ok';
 </script>
