@@ -13,12 +13,21 @@ if (q.has('fundo')) document.body.style.background = '#' + q.get('fundo');
 const poses = {
   parado: REST, passoA: { ...REST, time: .1, walk: 1 }, passoB: { ...REST, time: .31, walk: 1 }, passoC: { ...REST, time: .53, walk: 1 },
   arma: { ...REST, attack: .28 }, alto: { ...REST, attack: .38 }, golpe: { ...REST, attack: .47 }, volta: { ...REST, attack: .8 }, magia: { ...REST, cast: .6 },
-  dor: { ...REST, hit: .9 }, queda: { ...REST, dissolve: .12 }, cinza: { ...REST, dissolve: .5 }, furia: { ...REST, time: .4, rage: 1 }, furiaGolpe: { ...REST, time: .4, attack: .47, rage: 1 },
+  dor: { ...REST, hit: .9 }, queda: { ...REST, fall: 1 }, cinza: { ...REST, fall: 1, dissolve: .5 }, dobra: { ...REST, hit: .9, doubled: true }, furia: { ...REST, time: .4, rage: 1 }, furiaGolpe: { ...REST, time: .4, attack: .47, rage: 1 },
 };
+// ?golpes: cada linha é um golpe da arma, quadro a quadro · ?gestos · ?quedas
+const strip = (n, make) => Array.from({ length: n }, (_, i) => make(i));
+const rows = q.has('golpes') ? strip(3, (m) => [.08, .2, .3, .37, .43, .52, .66, .85].map((a) => ({ ...REST, attack: a, move: m })))
+  : q.has('gestos') ? ['raise', 'thrust', 'slam', 'ascend'].map((gesture) => [.12, .3, .42, .53, .7, .88].map((c) => ({ ...REST, cast: c, gesture })))
+  : q.has('quedas') ? ['kneel', 'back', 'crumple', 'vigil'].map((death) => [.2, .4, .6, .8, 1].map((fall) => ({ ...REST, fall, death }))) : null;
 const ids = q.get('ids') === 'todos' ? Object.keys(LOOKS) : q.get('ids').split(',');
 const names = (q.get('p') || 'parado,passoA,passoB,arma,golpe,magia').split(',');
 const live = [];
-for (const id of ids) {
+if (rows) for (const id of ids) for (const list of rows) {
+  const row = document.createElement('div'), look = LOOKS[id];
+  for (const pose of list) { const f = new Figure(look), c = f.draw(pose); c.style.cssText = `width:${c.width * z}px;margin:0 ${-tight * z * look.scale}px;position:relative;top:${-f.hop * z}px`; row.append(c); }
+  document.getElementById('f').append(row);
+} else for (const id of ids) {
   const row = document.createElement('div');
   const add = (look, name) => {
     const f = new Figure(look), c = f.draw(poses[name]), cut = tight * z * look.scale;

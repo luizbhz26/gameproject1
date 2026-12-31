@@ -513,7 +513,7 @@ export function tick(game: Game): void {
   battle.time += TICK;
 
   if (battle.phase === 'march') {
-    if (battle.time >= BALANCE.marchSeconds) {
+    if (battle.time >= (battle.enemies.some((e) => e.boss) ? BALANCE.bossMarchSeconds : BALANCE.marchSeconds)) {
       Object.assign(battle, { phase: 'fight', time: 0 });
       for (const u of [...battle.heroes, ...battle.enemies]) react(game, u, 'start');
       runProcs(game);
@@ -521,7 +521,8 @@ export function tick(game: Game): void {
     return;
   }
   if (battle.phase !== 'fight') {
-    if (battle.time >= BALANCE.pauseSeconds[battle.phase]) startBattle(game);
+    const pause = battle.phase === 'victory' && battle.enemies.some((e) => e.boss) ? BALANCE.bossVictorySeconds : BALANCE.pauseSeconds[battle.phase];
+    if (battle.time >= pause) startBattle(game);
     return;
   }
 

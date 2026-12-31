@@ -1,4 +1,5 @@
 // Efeitos do combate: partículas, luzes, marcas no chão, golpes e habilidades.
+import type { EntranceKind } from './entrances';
 import { CanvasSource, Container, Sprite, Texture, type Renderer } from 'pixi.js';
 import { Pix, bayer, mix, seeded } from '../art/pix';
 import { VIEW_H, VIEW_W } from '../art/scenery';
@@ -29,6 +30,9 @@ const FUME: Palette = [0xd4ec70, 0x9cc03c, 0x5c8424, 0x2e4a1a, 0x141e10];
 export const paletteOf = (c: number): Palette => [mix(c, 0xffffff, 0.8), mix(c, 0xffffff, 0.35), c, mix(c, 0x100818, 0.5), mix(c, 0x08040c, 0.84)];
 
 /** Onde um efeito acontece: os pés, a altura e o porte de alguém. */
+/** Tempo entre o último golpe e o corpo do chefe estourar em cinzas. */
+export const DOWNFALL = 0.85;
+
 export interface Spot { x: number; y: number; height: number; size: number }
 export interface Caster extends Spot { tip: [number, number]; facing: 1 | -1 }
 /** O que os efeitos pedem à câmera. */
@@ -787,32 +791,93 @@ export class Effects {
     });
   }
 
-  /** O chefe chega ao campo. */
+  /** Presságio da entrada de um chefe, chamado a cada quadro até ele tocar o campo. */
+  omen(kind: EntranceKind, t: Spot & { air: number }, pal: Palette, dt: number) {
+    const { x, y } = t, { floor, lit } = this, w = 34 * t.size;
+    if (kind === 'throne') {
+      // Cinzas antigas escorrem do corpo ajoelhado
+      if (Math.random() < dt * 30) this.spawn({ x: x + rand(-w, w) * 0.7, y: y - rand(10, t.height * 0.7), vx: rand(-8, 4), vy: rand(4, 16), gravity: 30, floor: y + 3, life: rand(0.6, 1.4) }, pick([0x8a7c74, 0x5e5450]), false);
+    } else if (kind === 'mire') {
+      floor.glow(x, y, w * 1.7, pal[2], 0.55 + Math.sin(this.time * 11) * 0.12, w * 0.45);
+      if (Math.random() < dt * 34) {
+        const bx = x + rand(-w, w), by = y + rand(-6, 6), r = rand(1.5, 4.5);
+        this.act(0.45, (p) => { if (p < 0.75) { this.ink.disc(bx, by - p * 5, r * p * 1.33 + 0.8, 0x141a10); this.ink.disc(bx, by - p * 5, r * p * 1.33, 0x4e5c30); this.ink.rect(Math.round(bx - r * 0.4), Math.round(by - p * 5 - r * 0.4), 1, 1, 0xe0f0a0); } else this.ink.ring(bx, by - 4, r * 1.7, r, 0.9, 0x8a9a50, 0.8); });
+      }
+    } else if (kind === 'descent') {
+      const a = clamp(1 - t.air / 230);
+      lit.beam(x, 0, y, w * 2, pal[2], 0.34 * a); lit.beam(x, 0, y, w * 0.8, pal[1], 0.3 * a);
+      floor.glow(x, y, w * 2, pal[1], 0.7 * a, w * 0.5);
+      if (Math.random() < dt * 26) this.spawn({ x: x + rand(-w, w) * 1.4, y: y - t.air - rand(0, t.height), vx: rand(-10, 6), vy: rand(14, 34), life: rand(1.4, 2.8), size: pick([1, 2, 2]), wobble: 26, floor: y + 5 }, pick([0xf4f6ff, 0xc8d8f4, 0x8aa4d8]), false);
+    } else if (t.air < 249) {
+      const cy = y - t.air - t.height * 0.5;
+      this.light(x, cy, 150, pal[2], 0.12, 1);
+      for (let i = 0; i < 5; i++) this.flame(x + 14 + i * 13, cy - i * 28, 30 - i * 4, 46, FX.fire, i * 2, 0.9 - i * 0.13);
+      for (let n = dt * 150; n > Math.random(); n--) this.spawn({ x: x + rand(-22, 30), y: cy + rand(-30, 30), vx: rand(20, 90), vy: rand(-150, -40), life: rand(0.4, 1), size: pick([1, 2, 3]) }, pick(FX.fire.slice(0, 3)));
+    } else floor.glow(x - 110, y, w * 1.6, 0xff6a20, 0.4 + Math.sin(this.time * 14) * 0.12, w * 0.4);
+  }
+
+  /** O instante em que o chefe toca o campo. */
+  landing(kind: EntranceKind, t: Spot, pal: Palette) {
+    const { x, y } = t, L = this.lens;
+    if (kind === 'throne') {
+      L.jolt(3);
+      for (let i = 0; i < 34; i++) this.spawn({ x: x + rand(-30, 30), y: y - rand(4, t.height), vx: rand(-40, 40), vy: rand(-14, 24), gravity: 80, floor: y + rand(0, 6), life: rand(0.7, 1.6), size: pick([1, 2, 2]) }, pick([0x8a7c74, 0x5e5450, 0xb8a898]), false);
+      this.light(x, y - t.height * 0.7, 80, pal[2], 1, 0.7);
+    } else if (kind === 'mire') {
+      L.jolt(4);
+      this.decal('slime', x, y, 1.7, 14, 0.9);
+      this.shockwave(x, y, 110, pal, 0);
+      for (let i = 0; i < 60; i++) this.spawn({ x: x + rand(-26, 26), y: y + rand(-4, 4), vx: rand(-90, 90), vy: rand(-230, -60), gravity: 380, floor: y + rand(-2, 12), life: rand(0.8, 1.8), size: pick([1, 2, 3, 3]) }, pick([0x2c3420, 0x4e5c30, 0x74863c, 0x1c2016]), false);
+    } else if (kind === 'descent') {
+      L.flash(pal[1], 0.3);
+      this.runes(x, y, 62, pal, 1.8);
+      this.shockwave(x, y, 170, pal, 14);
+      this.light(x, y - 40, 140, pal[2], 0.8, 0.4);
+      for (let i = 0; i < 30; i++) this.spawn({ x: x + rand(-20, 20), y: y - rand(30, t.height), vx: rand(-110, 110), vy: rand(-60, 10), gravity: 24, floor: y + rand(0, 8), life: rand(1.2, 2.6), size: pick([1, 2, 2]), wobble: 20 }, pick([0xf4f6ff, 0xc8d8f4, 0x8aa4d8]), false);
+    } else {
+      L.flash(pal[1], 0.55);
+      L.jolt(9);
+      this.decal('scorch', x, y, 2, 14, 0.95);
+      this.decal('crack', x, y, 1.8, 14, 0.95);
+      this.shockwave(x, y, 300, pal, 40);
+      this.puffs(x, y - 14, 44, 16, FX.fire, 0.5, 16);
+      this.light(x, y - 40, 230, pal[2], 0.9, 0.8);
+      this.burst(x, y - 8, 60, FX.fire.slice(0, 3), 300, { gravity: 340, floor: y + 5, life: 1.1 });
+    }
+  }
+
+  /** Quem salta cai pesado. */
+  thud(x: number, y: number, size: number) {
+    this.ring(x, y, 4, 34 * size, 0xd8c8b0, 0.32, 0.26, 3);
+    for (let i = 0; i < 10; i++) { const side = i % 2 ? 1 : -1; this.spawn({ x: x + side * rand(2, 12), y: y + rand(-2, 3), vx: side * rand(20, 80) * size, vy: rand(-30, -6), gravity: 50, life: rand(0.3, 0.7), size: pick([1, 2, 2]) }, pick([0x8a7c74, 0x5e5450, 0x3e3638]), false); }
+  }
+
+  /** O chefe ergue a arma: a cena é dele. */
   arrive(t: Spot, pal: Palette) {
     this.lens.jolt(5);
     this.lens.focus(t.x, 0.035);
     this.shockwave(t.x, t.y, 150, pal, 30);
     this.decal('crack', t.x, t.y, 1.4, 12, 0.8);
-    this.light(t.x, t.y - t.height * 0.5, 120, pal[2], 0.9, 0.7);
+    this.light(t.x, t.y - t.height * 0.5, 120, pal[2], 0.8, 0.4);
   }
 
   /** A queda de um chefe: a luz escapa pelas rachaduras até ele estourar em cinzas. */
   downfall(t: Spot, pal: Palette) {
-    const { x, y } = t, cy = y - t.height * 0.5, L = this.lens;
-    L.dim(0.6, 1.3);
+    const { x, y } = t, cy = y - t.height * 0.32, L = this.lens;
+    L.dim(0.6, 1.6);
     L.focus(x, 0.08);
     L.flash(0xffffff, 0.5);
     L.jolt(4);
     const rays = Array.from({ length: 11 }, () => [rand(0, TAU), rand(0.05, 0.15), rand(0, 0.35)]);
-    this.act(0.95, (p) => { for (const [a, w, wait] of rays) { const q = smooth((p - wait) * 3), l = 190 * q, k = (1 - smooth((p - 0.6) * 2.5)); this.lit.tri(x, cy, x + Math.cos(a - w) * l, cy + Math.sin(a - w) * l, x + Math.cos(a + w) * l, cy + Math.sin(a + w) * l, pal[1], 0.9 * k, 0); } this.lit.glow(x, cy, 60 * smooth(p * 3) * (1 - p), pal[0], 1); });
-    this.light(x, cy, 190, pal[1], 1.4, 1);
-    for (let i = 0; i < 4; i++) this.later(0.06 + i * 0.1, () => { this.puffs(x + rand(-26, 26), cy + rand(-34, 34), 13, 6, pal, 0.45, 6); L.jolt(2.4); });
-    this.later(0.48, () => {
+    this.act(1.25, (p) => { for (const [a, w, wait] of rays) { const q = smooth((p - wait) * 3), l = 190 * q, k = (1 - smooth((p - 0.6) * 2.5)); this.lit.tri(x, cy, x + Math.cos(a - w) * l, cy + Math.sin(a - w) * l, x + Math.cos(a + w) * l, cy + Math.sin(a + w) * l, pal[1], 0.9 * k, 0); } this.lit.glow(x, cy, 26 * smooth(p * 3) * (1 - p), pal[0], 1); });
+    this.light(x, cy, 190, pal[2], 1.4, 0.45);
+    for (let i = 0; i < 6; i++) this.later(0.06 + i * 0.13, () => { this.puffs(x + rand(-26, 26), cy + rand(-34, 34), 13, 6, pal, 0.45, 6); L.jolt(2.4); });
+    this.later(DOWNFALL, () => {
       L.flash(pal[1], 0.45);
       L.jolt(8);
       this.ring(x, cy, 8, 170, pal[1], 0.6, 0.95, 8);
       this.shockwave(x, y, 260, pal, 28);
-      this.puffs(x, cy + 8, 34, 14, pal, 0.8, 22);
+      this.puffs(x, cy + 14, 30, 14, pal, 0.5, 22);
       this.decal('ash', x, y, 1.6, 9, 0.75);
       // Almas soltas sobem
       for (let i = 0; i < 26; i++) this.spawn({ x: x + rand(-34, 34), y: y - rand(0, t.height), vx: rand(-20, 8), vy: rand(-62, -22), life: rand(1, 2.4), size: pick([1, 2, 2, 3]), wobble: 22 }, pick(pal.slice(0, 2)));

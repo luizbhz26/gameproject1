@@ -2,10 +2,8 @@
 import { mix } from './pix';
 import { darker, mat, type Bone, type Mat, type Pt } from './body';
 import { BONE, BROWN, GOLD, IRON, MOSS, RUST, STEEL, STONE, TAN, VOID, WHITE, type Weapon } from './looks';
+import type { Grip } from './moves';
 import { bell, candle, chain, fire, frame, horn, keys, lerp, metalOf, strand, type Kit } from './rig';
-
-/** Mão (x, y), ângulo da arma, avanço do quadril e inclinação do tronco. */
-export type Grip = readonly [number, number, number, number, number];
 
 export const IDLE: Record<Weapon, Grip> = {
   sword: [4, 33, 0.62, 0, 0.06], broken: [5, 30, 0.3, 0, 0.1], mace: [5, 32, 0.85, 0, 0.04], greatsword: [5, 36, 1.12, 0, 0.08], axe: [4, 32, 0.78, 0, 0.1],
@@ -13,33 +11,6 @@ export const IDLE: Record<Weapon, Grip> = {
   scythe: [12, 38, 1.42, 0, 0.06], spear: [11, 36, 1.5, 0, 0.03], staff: [11, 41, 1.52, 0, 0.03], eye: [11, 41, 1.5, 0, 0], needle: [12, 41, 1.38, 0, 0.04],
   censer: [11, 42, 1.5, 0, 0.02], flame: [14, 36, 1.57, 0, 0.05], bow: [6, 36, 0, 0, 0.05], claws: [9, 33, -0.7, 0, 0.12],
 };
-const HEAVY = new Set<Weapon>(['greatsword', 'axe', 'cleaver', 'hammer', 'gavel', 'shovel', 'anchor', 'bell']);
-export const twoHanded = (w: Weapon) => HEAVY.has(w) || w === 'scythe';
-
-const TAU = Math.PI * 2;
-/** O mesmo ângulo, na volta mais próxima da referência: evita que a arma dê piruetas. */
-const nearest = (g: Grip, ref: number): Grip => [g[0], g[1], g[2] + Math.round((ref - g[2]) / TAU) * TAU, g[3], g[4]];
-
-/** Antecipação lenta, golpe em poucos quadros, pausa no impacto e recuperação. */
-export function strikeKeys(w: Weapon, rest: Grip): (readonly number[])[] {
-  const out = nearest(rest, 1.6);
-  if (w === 'spear') return [[0, ...out], [0.2, -9, 44, 0.16, -4, -0.12], [0.3, -11, 44, 0.12, -6, -0.18], [0.41, 16, 45, -0.02, 10, 0.36], [0.6, 14, 45, -0.02, 9, 0.32], [1, ...nearest(rest, 0)]];
-  if (w === 'claws') return [[0, ...out], [0.2, -8, 58, 1.6, -4, -0.2], [0.3, -10, 61, 1.8, -5, -0.28], [0.43, 17, 40, -0.6, 10, 0.5], [0.62, 11, 28, -1.1, 8, 0.44], [1, ...nearest(rest, -1)]];
-  // Fogo: o braço vai atrás da cabeça e arremessa, sem passar na frente do rosto.
-  if (w === 'flame') return [[0, ...out], [0.16, -14, 40, 2.2, -3, -0.12], [0.26, -15, 52, 2, -4, -0.2], [0.38, 13, 57, 1, 4, 0.2], [0.6, 17, 46, 0.7, 5, 0.26], [1, ...rest]];
-  if (w === 'staff' || w === 'censer' || w === 'eye' || w === 'needle') return [[0, ...out], [0.24, 7, 45, 1.95, -3, -0.12], [0.3, 6, 46, 2, -3, -0.14], [0.4, 16, 48, 0.8, 4, 0.22], [0.62, 16, 47, 0.85, 4, 0.2], [1, ...rest]];
-  // Corda: busca a flecha, puxa até o queixo, segura e solta.
-  if (w === 'bow') return [[0, ...out], [0.13, 17, 45, 0, 0, 0.02], [0.32, -4, 46, 0, -2, -0.07], [0.41, -5, 46, 0, -2, -0.09], [0.48, -10, 47, 0, -1, -0.03], [0.66, -8, 45, 0, 0, 0], [1, ...rest]];
-  const end = nearest(rest, w === 'greatsword' || w === 'gavel' ? 0.6 : -0.6);
-  // Peso: sobe devagar, desaba e demora a levantar.
-  if (HEAVY.has(w)) return [[0, ...out], [0.2, -8, 55, 2.35, -5, -0.2], [0.31, -7, 59, 2.6, -6, -0.28], [0.38, 6, 62, 1.35, 3, 0.1], [0.44, 16, 38, -0.2, 11, 0.44], [0.5, 15, 34, -0.42, 11, 0.5], [0.66, 14, 33, -0.4, 10, 0.46], [1, ...end]];
-  return [[0, ...out], [0.18, -9, 53, 2.4, -4, -0.18], [0.29, -9, 58, 2.75, -5, -0.24], [0.37, 6, 61, 1.3, 3, 0.1], [0.44, 16, 40, -0.14, 10, 0.38], [0.6, 12, 30, -0.6, 9, 0.4], [1, ...end]];
-}
-export function castKeys(w: Weapon, rest: Grip): (readonly number[])[] {
-  if (w === 'bow') return [[0, ...rest], [0.17, 17, 45, 0, 0, 0.02], [0.42, -4, 47, 0, -2, -0.12], [0.53, -5, 47, 0, -2, -0.14], [0.6, -10, 48, 0, -1, -0.06], [0.75, -8, 45, 0, 0, 0], [1, ...rest]];
-  return [[0, ...nearest(rest, 1.4)], [0.12, rest[0], rest[1] - 3, nearest(rest, 1.4)[2], -1, 0.12], [0.34, 13, 57, 1.42, -2, -0.14], [0.68, 14, 58, 1.36, -1, -0.08], [1, ...nearest(rest, 1.4)]];
-}
-
 export function shield(k: Kit, at: Pt) {
   const { art, look } = k, kind = look.crest ?? 'heater';
   const S = frame([at[0] + 1.6, at[1] + 1], 0.06);

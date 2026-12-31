@@ -2,6 +2,7 @@
 import { Application, BitmapText, Container, Sprite, Texture, TilingSprite } from 'pixi.js';
 import 'pixi.js/unsafe-eval';
 import { GROUND_Y, VIEW_H, VIEW_W, buildScene, type Layer, type Scene } from '../art/scenery';
+import { deathOf, leaps, movesOf, stabs, type Death, type Gesture } from '../art/moves';
 import { heroLook, itemColor, lookKey } from '../art/dress';
 import { vary } from '../art/variants';
 import { Figure, REST, isRanged, lookFor, type Look, type Pose } from '../art/figures';
@@ -13,7 +14,8 @@ import type { Cue } from '../audio/sound';
 import { compact } from '../format';
 import { LEGENDARY, itemName, type Item } from '../gear';
 import { Ambience } from './ambience';
-import { Effects, FX, SCALE, clamp, paletteOf, pick, rand, smooth, snap, type Caster, type Palette, type Particle } from './effects';
+import { ENTRANCES, STANDING } from './entrances';
+import { DOWNFALL, Effects, FX, SCALE, clamp, paletteOf, pick, rand, smooth, snap, type Caster, type Palette, type Particle } from './effects';
 import { AuraFilter, Ink } from './ink';
 import { TEXT, installLetters, letters } from './letters';
 import { FigureLight, FinishFilter } from './light';
@@ -42,6 +44,10 @@ const lookOf = (u: Unit): Look => {
   return u.elite ? { ...look, scale: look.scale * (u.elite === 'colossal' ? 1.2 : 1.08) } : look;
 };
 
+/** O corpo acompanha a magia: quem corta desce a lâmina, quem lança estende a mão, quem abençoa a ergue. */
+const gestureOf = (kind: SkillFx, foes: number): Gesture =>
+  !foes || kind === 'holy' ? 'raise' : kind === 'blade' || kind === 'blood' || kind === 'bone' || foes > 1 ? 'slam' : 'thrust';
+
 class Actor implements Caster {
   readonly root = new Container();
   readonly figure: Figure;
@@ -68,6 +74,16 @@ class Actor implements Caster {
   pending = 0;
   /** Já caiu nesta luta; `downed` segura no chão quem está sendo reerguido. */
   fallen = false; downed = 0;
+  /** Quanto o corpo já caiu, de 0 a 1, e de que jeito. */
+  down = 0; death: Death = 'kneel';
+  /** O último golpe sofrido foi crítico. */
+  hurled = false;
+  /** Golpe da vez, gesto da conjuração e reação ao último ferimento. */
+  move = Math.floor(Math.random() * 3); gesture: Gesture = 'raise'; doubled = false;
+  /** Altura fora do chão e pixels debaixo dele (entradas, almas que sobem). */
+  lift = 0; sink = 0;
+  /** Empurrão de quem foi arremessado. */
+  private shove = 0;
   readonly offset = Math.random() * 10;
   private readonly thrown: Sprite;
   readonly facing: 1 | -1;
@@ -126,8 +142,10 @@ class Actor implements Caster {
   get size() { return Math.sqrt(this.look.scale); }
   get tip(): [number, number] {
     const [tx, ty] = this.figure.tip;
-    return [this.x + (tx - this.figure.ox) * this.facing, this.y + ty - this.figure.oy];
+    return [this.x + (tx - this.figure.ox) * this.facing, this.y + ty - this.figure.oy - this.air];
   }
+  /** Distância do chão neste quadro: salto do golpe mais a da cena. */
+  get air() { return this.figure.hop + this.lift; }
   /** Cores dos golpes comuns. */
   get palette(): Palette {
     const { flare, glow } = this.look;
@@ -135,11 +153,36 @@ class Actor implements Caster {
   }
   get blow() {
     const { kind, weapon } = this.look;
-    return kind === 'beast' || weapon === 'claws' ? 'claw' : weapon === 'spear' ? 'pierce' : weapon === 'sword' ? 'blade' : 'heavy';
+    return kind === 'beast' || weapon === 'claws' ? 'claw' : weapon === 'spear' || stabs(weapon, this.move) ? 'pierce' : weapon === 'sword' ? 'blade' : 'heavy';
   }
   enrage() {
     this.raging = true;
     if (!this.halo) this.addHalo(this.look.glow);
+  }
+
+  /** Passa ao golpe seguinte: heróis encadeiam em ordem, inimigos variam. */
+  next() {
+    const n = this.look.kind === 'beast' ? 3 : movesOf(this.look.weapon).length;
+    this.move = (this.move + (this.unit.side === 'hero' || Math.random() < 0.6 ? 1 : 2)) % n;
+  }
+  get leaping() { return this.look.kind === 'beast' ? this.move === 2 : leaps(this.look.weapon, this.move); }
+  /** Almas não têm corpo para cair: sobem e se apagam. */
+  get spirit() { return !!this.look.floats && !this.unit.boss && !this.unit.hero; }
+
+  /** O corpo cede antes de virar cinza; quem volta se refaz e depois se levanta. */
+  settle(dt: number, dead: boolean, hold: boolean) {
+    const boss = this.unit.boss, time = boss ? DOWNFALL : 0.4;
+    if (dead) {
+      if (this.spirit) { this.lift += dt * 46; this.dissolve = clamp(this.dissolve + dt * 1.5); return; }
+      this.down = Math.min(1, this.down + dt / time);
+      if (this.death === 'back' && !boss) this.shove += (-16 * this.facing - this.shove) * Math.min(1, dt * 9);
+      if (this.down < 1) return;
+      if (this.unit.sprite === 'bossWitch') this.sink += dt * this.height * 0.6;
+      this.dissolve = hold ? Math.min(0.5, this.dissolve + dt * 1.6) : clamp(this.dissolve + dt * (boss ? 0.95 : 1.7));
+      return;
+    }
+    this.dissolve = clamp(this.dissolve - dt * 2);
+    if (this.dissolve < 0.35) { this.down = Math.max(0, this.down - dt / 0.4); this.shove *= Math.max(0, 1 - dt * 8); }
   }
 
   /** `redraw` falso só move o ator, sem refazer a pose. */
@@ -152,12 +195,13 @@ class Actor implements Caster {
     const a = this.attack;
     const goal = a < 0 || this.ranged ? 0 : a < 0.12 ? 0 : a < 0.62 ? this.dashTo : this.dashTo * (1 - smooth((a - 0.62) / 0.38));
     this.dash += (goal - this.dash) * Math.min(1, dt * 17);
-    this.x = this.homeX + this.dash;
+    this.x = this.homeX + this.dash + this.shove;
 
     const stunned = this.unit.statuses.some((s) => s.kind === 'stun');
-    const pose: Pose & { rage?: number } = {
+    const pose: Pose = {
       time: stunned ? this.offset : time + this.offset, walk: Math.max(this.walk, clamp(Math.abs(goal - this.dash) / 30)),
       attack: this.attack, cast: this.cast, hit: smooth(this.hit), dissolve: this.dissolve, rage: this.rage,
+      fall: this.down, death: this.death, move: this.move, gesture: this.gesture, doubled: this.doubled, sink: this.sink,
     };
     if (redraw) {
       this.figure.draw(pose);
@@ -166,6 +210,11 @@ class Actor implements Caster {
 
     this.root.position.set(snap(this.x), snap(this.y));
     this.root.zIndex = this.y;
+    // No ar, o corpo sobe e a sombra fica, menor e mais fraca.
+    const air = snap(this.air), high = 1 / (1 + air / 60);
+    this.body.y = this.flash.y = -air;
+    this.mirror.y = air * 0.55;
+    if (this.halo) this.halo.sprite.y = -air;
     this.body.tint = scene.tint;
     // O mesmo recorte serve ao clarão do golpe e à luz das magias próximas.
     const struck = this.hit > 0.55, lit = struck ? null : volume ? DARK : fx.lightAt(this.x, this.y - this.height * 0.5);
@@ -174,23 +223,25 @@ class Actor implements Caster {
     this.flash.visible = this.flash.alpha > 0.02;
     const [tx, ty] = this.figure.tip;
     const pulse = 0.85 + Math.sin(time * 9 + this.offset) * 0.1 + (this.cast >= 0 ? Math.sin(this.cast * Math.PI) * 1.6 : 0) + this.rage * 0.4;
-    this.glow.position.set(this.root.x + (tx - this.figure.ox) * this.facing, this.root.y + ty - this.figure.oy);
+    this.glow.position.set(this.root.x + (tx - this.figure.ox) * this.facing, this.root.y + ty - this.figure.oy - air);
     this.glow.visible = this.root.visible;
     this.glow.scale.set(0.21 * pulse * this.size);
     this.glow.alpha = (this.ranged || this.cast >= 0 ? 0.6 : this.look.flare !== undefined ? 0.5 : 0.22) * (1 - this.dissolve);
-    this.shadow.alpha = 0.55 * (1 - this.dissolve);
+    const buried = this.sink > this.height ? 0 : 1;
+    this.shadow.alpha = 0.55 * (1 - this.dissolve) * high * buried;
     // O astro fica ao fundo: a sombra cai para a frente e se abre para longe dele.
     const lean = Math.max(-1.05, Math.min(1.05, (this.x - sunX) / 190));
     this.thrown.skew.x = lean;
     this.thrown.scale.y = -0.42 / Math.cos(lean);
-    this.thrown.alpha = (0.3 + 0.45 * scene.light.strength) * (1 - this.dissolve);
+    this.thrown.position.set(Math.tan(lean) * 0.42 * air, 0.42 * air);
+    this.thrown.alpha = high * (0.3 + 0.45 * scene.light.strength) * (1 - this.dissolve);
 
     // Rastros do avanço
     this.echoes.forEach((e, i) => {
       this.lags[i] += (this.dash - this.lags[i]) * Math.min(1, dt * [15, 8][i]);
       const gap = this.lags[i] - this.dash;
       e.visible = !fx.calm && Math.abs(gap) > 3;
-      e.x = snap(gap);
+      e.position.set(snap(gap), -air);
       e.alpha = clamp(Math.abs(gap) / 45) * [0.42, 0.26][i];
       e.tint = scene.tint;
     });
@@ -204,7 +255,7 @@ class Actor implements Caster {
 
     // Só o trecho do golpe em que a lâmina corre deixa rastro.
     if (redraw && !this.ranged && this.attack > 0.2 && this.attack < 0.62) {
-      const dx = tx - this.figure.ox, dy = ty - this.figure.oy + this.height * 0.6;
+      const dx = tx - this.figure.ox, dy = ty - this.figure.oy - air + this.height * 0.6;
       this.trail.push({ a: Math.atan2(dy, dx), r: Math.hypot(dx, dy) + 4 * this.look.scale, at: time });
     }
     if (this.trail.length) this.sweep(time, fx.ink);
@@ -236,7 +287,7 @@ class Actor implements Caster {
     const { data, w, h } = this.figure.pix;
     for (let i = 0; i < 14; i++) {
       const px = Math.floor(rand(w * 0.2, w * 0.8)), py = Math.floor(rand(h * (0.25 + this.dissolve * 0.3), h)), c = data[py * w + px];
-      if (c >>> 24) return { x: this.x + (px - this.figure.ox) * this.facing, y: this.y + py - this.figure.oy, color: ((c & 255) << 16) | (c & 0xff00) | ((c >> 16) & 255) };
+      if (c >>> 24) return { x: this.x + (px - this.figure.ox) * this.facing, y: this.y + py - this.figure.oy - this.air, color: ((c & 255) << 16) | (c & 0xff00) | ((c >> 16) & 255) };
     }
     return null;
   }
@@ -616,6 +667,7 @@ export class Stage {
     if (!actor || !target) return;
     actor.attack = 0;
     actor.cast = -1;
+    actor.next();
     const reach = (actor.look.kind === 'beast' ? 30 : 40) * actor.look.scale, dir = actor.facing;
     actor.dashTo = (target.homeX - actor.homeX) - reach * dir;
     if (actor.dashTo * dir < 0) actor.dashTo = 0;
@@ -636,6 +688,7 @@ export class Stage {
       this.cue(actor.blow, target.x, force, rate);
       fx.hit(actor.blow, ...at(), dir, actor.palette, Math.max(actor.size, target.size * 0.9));
       if (target.look.armor === 'flesh' || target.look.kind === 'beast' || target.unit.hero) fx.bleed(...at(), target.y, dir, 5);
+      if (actor.leaping) { fx.thud(actor.x + dir * 14, actor.y, actor.size); this.shake = Math.max(this.shake, boss ? 4 : 1); if (boss) { this.cue('quake', actor.x, 0.8); fx.decal('crack', target.x, target.y, 0.9, 6, 0.7); } }
       if (actor.unit.boss) this.shake = Math.max(this.shake, 2.4);
     });
   }
@@ -657,6 +710,7 @@ export class Stage {
     else {
       caster.cast = 0;
       caster.attack = -1;
+      caster.gesture = ultimate ? 'ascend' : gestureOf(kind, foes.length);
       fx.gather(caster, kind, ultimate);
     }
     this.impact.set(e.uid, delay);
@@ -713,6 +767,8 @@ export class Stage {
       const x = target.x + rand(-wide, wide), y = this.above(target), n = compact(e.amount);
       if (e.dot) { this.say(n, x + (hero ? -7 : 7), y + 4, STATUS[e.dot].color, 21, { key: `${e.dot}${e.uid}`, amount: e.amount, merge: 0.6, rise: 14, life: 0.7 }); return; }
       target.hit = 1;
+      target.doubled = !e.crit && Math.random() < 0.5;
+      target.hurled = e.crit;
       if (e.crit) this.say(`${n}!`, x, y - 2, 0xffd66a, 42, { key: `crit${e.uid}`, amount: e.amount, merge: 0.22, life: 1.15 });
       else this.say(n, x, y, hero ? 0xff7468 : 0xf2ece0, 29, { key: `hit${e.uid}`, amount: e.amount, merge: 0.22 });
       if (e.crit) {
@@ -740,6 +796,7 @@ export class Stage {
     boss.enrage();
     boss.attack = -1;
     boss.cast = 0;
+    boss.gesture = 'ascend';
     if (!this.calm) this.slow = 0.6;
     this.cue('roar', boss.x);
     this.fx.wrath(boss, paletteOf(boss.look.glow));
@@ -752,9 +809,38 @@ export class Stage {
     const delay = 0.95;
     actor.downed = this.time + delay;
     actor.fallen = true;
+    actor.attack = actor.cast = -1;
+    actor.death = deathOf(actor.unit.hero ?? actor.unit.sprite, false, 0);
     this.fx.later(0.3, () => this.cue('revive', actor.x, 0.9));
     this.fx.later(0.3, () => this.fx.revive('holy', actor, delay - 0.3));
     this.fx.later(delay, () => { actor.fallen = false; actor.downed = 0; actor.bar = actor.unit.hp / actor.unit.maxHp; });
+  }
+
+  /** A entrada do chefe: presságio, chegada e, por fim, a arma erguida. */
+  private entrance(boss: Actor, dt: number) {
+    const act = ENTRANCES[boss.unit.sprite], { fx } = this, pal = paletteOf(boss.look.glow);
+    const over = !act || this.battle!.phase !== 'march', t = this.march, before = t - dt;
+    const stand = over ? STANDING : act.at(t, boss.height);
+    if (boss.unit.hp > 0) { boss.down = stand.down; boss.death = deathOf(boss.unit.sprite, false, 0); boss.sink = stand.sink; boss.lift = stand.lift; }
+    if (over) { if (!this.arrived) { this.arrived = true; this.cue('arrive', boss.x); fx.arrive(boss, pal); } return stand.dx; }
+    if (t < act.land) {
+      fx.omen(act.kind, boss, pal, dt);
+      if (Math.floor(t / 0.42) !== Math.floor(before / 0.42) && act.kind !== 'descent') { this.shake = Math.max(this.shake, 1.6); this.cue('quake', VIEW_W, 0.7); }
+    }
+    const passed = (at: number) => before < at && t >= at;
+    if (passed(act.land)) {
+      this.cue(({ throne: 'heave', mire: 'hitPoison', descent: 'hitHoly', meteor: 'hitFire' } as const)[act.kind], boss.x, 1, 0.7);
+      if (act.kind === 'meteor') this.cue('downfall', boss.x, 0.7);
+      fx.landing(act.kind, boss, pal);
+    }
+    if (passed(act.roar)) {
+      this.arrived = true;
+      boss.cast = 0;
+      boss.gesture = act.kind === 'mire' || act.kind === 'descent' ? 'ascend' : 'raise';
+      this.cue('arrive', boss.x);
+      fx.later(0.2, () => { this.cue('roar', boss.x, 0.7, act.kind === 'descent' ? 1.5 : act.kind === 'mire' ? 1.25 : 0.9); fx.arrive(boss, pal); });
+    }
+    return stand.dx;
   }
 
   /** Alinha os atores ao combate atual. */
@@ -793,6 +879,7 @@ export class Stage {
         if (actor.label) this.texts.addChild(actor.label);
       }
       actor.pending = 0;
+      actor.hurled = false;
       actor.downed = 0;
       actor.fallen = false;
       actor.homeX = x;
@@ -868,9 +955,10 @@ export class Stage {
       const dead = (unit.hp <= 0 || this.time < a.downed) && a.pending <= 0;
       if (dead && !a.fallen) this.fall(a);
       else if (!dead && !a.downed) a.fallen = false;
-      a.dissolve = clamp(a.dissolve + dt * (dead ? (unit.boss ? 0.95 : a.downed ? 2.6 : 1.3) : -2));
+      a.settle(dt, dead, a.downed > 0);
       if (dead) this.shed(a, dt);
-      if (unit.side === 'enemy') a.homeX = slot + ahead;
+      if (unit.boss) a.homeX = slot + ahead + this.entrance(a, dt);
+      else if (unit.side === 'enemy') a.homeX = slot + ahead;
       a.update(dt, this.time, this.scene, (this.frame + i) % every === 0, fx, this.quality > 0, this.sun.x);
       a.homeX = slot;
       if (a.pending <= 0) a.bar = unit.hp / unit.maxHp;
@@ -881,20 +969,14 @@ export class Stage {
     this.drawCost += ((performance.now() - started) * every - this.drawCost) * 0.05;
     this.ghosts = this.ghosts.filter((a) => {
       a.homeX -= moved;
-      a.dissolve = clamp(a.dissolve + dt * (a.unit.boss ? 1.1 : 1.6));
+      if (a.fallen) a.settle(dt * 1.25, true, false);
+      else a.dissolve = clamp(a.dissolve + dt * 1.6);
       a.update(dt, this.time, this.scene, true, fx, this.quality > 0, this.sun.x);
       this.shed(a, dt);
       if (a.dissolve < 1) return true;
       a.destroy();
       return false;
     });
-
-    // A chegada do chefe faz o chão tremer.
-    const boss = this.actors.find((a) => a.unit.boss);
-    if (!this.arrived && ahead < 4) {
-      this.arrived = true;
-      if (boss) { this.cue('arrive', boss.x); fx.arrive(boss, paletteOf(boss.look.glow)); }
-    } else if (boss && !this.arrived && Math.floor(this.march / 0.42) !== Math.floor((this.march - dt) / 0.42)) { this.shake = Math.max(this.shake, 1.6); this.cue('quake', VIEW_W, 0.7); }
 
     this.shine();
     this.measure(real);
@@ -964,17 +1046,28 @@ export class Stage {
     const { fx } = this;
     a.fallen = true;
     a.attack = a.cast = -1;
+    a.death = deathOf(a.unit.hero ?? a.unit.sprite, a.hurled, Math.random());
     if (a.unit.boss) {
       this.cue('downfall', a.x);
       if (!this.calm) this.slow = 0.5;
       fx.downfall(a, paletteOf(a.look.glow));
+      this.farewell(a);
       return;
     }
     this.cue('ash', a.x, a.unit.side === 'hero' ? 0.85 : 0.6, a.unit.side === 'hero' ? 0.8 : 1);
-    fx.decal('ash', a.x, a.y + 1, 0.75 * a.size, 7, 0.7);
-    fx.light(a.x, a.y - a.height * 0.5, 50, a.look.glow, 0.5, 0.5);
     fx.burst(a.x, a.y - a.height * 0.55, 8, [a.look.glow, 0xffffff], 60, { gravity: -30, life: 0.8 });
+    if (!a.spirit) fx.later(0.34, () => { fx.thud(a.x, a.y, a.size * 0.8); fx.decal('ash', a.x, a.y + 1, 0.75 * a.size, 7, 0.7); });
+    fx.light(a.x, a.y - a.height * 0.5, 50, a.look.glow, 0.5, 0.5);
     if (a.unit.elite) { fx.ring(a.x, a.y, 5, 60, ELITES[a.unit.elite].color, 0.5, 0.3, 5); this.shake = Math.max(this.shake, 2); }
+  }
+
+  /** O que cada chefe deixa ao morrer. */
+  private farewell(a: Actor) {
+    const { fx } = this, { x, y } = a;
+    if (a.unit.sprite === 'bossWitch') fx.later(0.3, () => fx.landing('mire', a, paletteOf(a.look.glow)));
+    if (a.unit.sprite === 'bossSeraph') for (let i = 0; i < 46; i++) fx.later(rand(0, DOWNFALL), () => fx.spawn({ x: x + rand(-70, 70), y: y - rand(60, 170), vx: rand(-14, 8), vy: rand(12, 30), floor: y + rand(0, 8), life: rand(1.6, 3.2), size: pick([1, 2, 2]), wobble: 26 }, pick([0xf4f6ff, 0xc8d8f4, 0x8aa4d8]), false));
+    if (a.unit.sprite === 'bossDemon') fx.later(DOWNFALL * 0.9, () => { fx.decal('scorch', x, y, 1.9, 12, 0.95); this.shake = Math.max(this.shake, 6); });
+    if (a.unit.sprite === 'bossKing') fx.later(DOWNFALL * 0.5, () => { this.cue('heavy', x, 0.9, 0.6); fx.decal('crack', x - 30, y, 1, 12, 0.9); });
   }
 
   /** O corpo se desfaz em cinzas que o vento leva. */

@@ -3,7 +3,8 @@
 import { Pix, bayer, type Color } from './pix';
 import { Sculptor, as, darker, mat, type Bone, type Mat, type Pt } from './body';
 import { ASH, BONE, BROWN, DEMON, GOLD, IRON, MOSS, SKIN, VOID, type Look } from './looks';
-import { IDLE, bow, castKeys, shield, strikeKeys, twoHanded, weapon } from './arms';
+import { IDLE, bow, shield, weapon } from './arms';
+import { castKeys, feralKeys, strikeKeys, twoHanded, type Death, type Gesture } from './moves';
 import { drawHead } from './heads';
 import { chain, clamp, ease, fire, frame, joint, keys, lerp, reach, strand, type Frame, type Joints, type Kit } from './rig';
 import { pauldron, wear } from './wear';
@@ -22,6 +23,14 @@ export interface Pose {
   hit: number;
   /** Desintegração, de 0 (inteiro) a 1 (sumiu). */
   dissolve: number;
+  /** Queda do corpo, de 0 (de pé) a 1 (no chão), e o jeito de cair. */
+  fall?: number; death?: Death;
+  /** Qual golpe da arma e qual gesto de conjuração. */
+  move?: number; gesture?: Gesture;
+  /** Dobra-se sobre a ferida em vez de recuar. */
+  doubled?: boolean;
+  /** Quanto do corpo ainda está debaixo da terra, em pixels. */
+  sink?: number;
   /** Segunda fase dos chefes, de 0 a 1. */
   rage?: number;
 }
@@ -35,6 +44,8 @@ export class Figure {
   readonly oy: number;
   /** Onde a arma ou mão brilha, em pixels do quadro. */
   tip: Pt = [0, 0];
+  /** Altura do salto neste quadro: quem mostra a figura é que a ergue, e a sombra fica no chão. */
+  hop = 0;
   /** Cor do filete de luz que o cenário lança na silhueta. */
   rim: Color = 0xffe0b0;
   private readonly art: Sculptor;
@@ -57,9 +68,19 @@ export class Figure {
     if (this.look.kind === 'beast') this.beast(pose);
     else this.human(pose);
     this.art.finish(0x08060c, this.rim);
-    // Primeiro o corpo cede; só depois vira cinza.
-    if (pose.dissolve > 0.12) this.dissolve((pose.dissolve - 0.12) / 0.88);
+    if (pose.sink) this.bury(Math.round(pose.sink));
+    if (pose.dissolve > 0) this.dissolve(pose.dissolve);
     return this.pix.flush();
+  }
+
+  /** Afunda a figura já desenhada, cortando-a na linha do chão. */
+  private bury(rows: number) {
+    const { data, w } = this.pix, ground = this.oy + 1;
+    rows = Math.min(rows, ground);
+    data.copyWithin(rows * w, 0, (ground - rows) * w);
+    data.fill(0, 0, rows * w);
+    data.fill(0, ground * w);
+    this.tip = [this.tip[0], this.tip[1] + rows];
   }
 
   /** Atraso do que pende, dado onde o tronco está agora. */
@@ -95,17 +116,22 @@ export class Figure {
 
   private human(pose: Pose) {
     const { look, art } = this;
-    const { time: t, walk, attack: atk, cast, hit } = pose;
+    const { time: t, walk, attack: atk, cast, death = 'kneel' } = pose;
     const b = look.bulk, thick = 0.55 + b * 0.45, big = look.scale > 1.5;
     const stride = t * 7.2;
     const still = 1 - walk;
     // Os grandes respiram fundo e devagar
     const breath = Math.sin(t * (big ? 1.5 : 2.1)) * still * (big ? 1.5 : 1), shift = Math.sin(t * 0.9) * still;
     const striking = atk >= 0, busy = striking || cast >= 0;
-    const fall = ease(pose.dissolve / 0.32);
+    // Os grandes ainda cambaleiam antes de cair
+    const down = clamp(pose.fall ?? 0), reel = big && death !== 'vigil' ? Math.sin(clamp(down / 0.42) * Math.PI) : 0;
+    const fall = big && death !== 'vigil' ? ease((down - 0.34) / 0.66) : ease(down);
+    const doubled = !!pose.doubled && !reel, hit = Math.max(pose.hit, reel * 0.9);
     const rest = look.stance ?? IDLE[look.weapon];
 
-    let [hx, hy, wa, push, lean0] = striking ? keys(atk, strikeKeys(look.weapon, rest)) : cast >= 0 ? keys(cast, castKeys(look.weapon, rest)) : rest;
+    let [hx, hy, wa, push, lean0, rise = 0] = striking ? keys(atk, strikeKeys(look.weapon, rest, pose.move)) : cast >= 0 ? keys(cast, castKeys(look.weapon, rest, pose.gesture)) : rest;
+    const hop = Math.max(0, rise), squat = Math.min(0, rise);
+    this.hop = hop * look.scale;
     if (!busy) {
       // Cada arma espera do seu jeito
       const w = look.weapon, s = Math.sin(t * 1.7);
@@ -119,14 +145,15 @@ export class Figure {
 
     // Quadril, tronco e cabeça
     const lift = look.floats ? (5 + Math.sin(t * 2) * 1.8) * (1 - fall) : 0;
-    const pelvis: Pt = [push - hit * 6 + shift * 0.7 + fall * 2, lerp(30 + lift - effort * 3.4 - hit * 2.4 - Math.abs(Math.cos(stride)) * 2 * walk + breath * 0.3, 15.5, fall)];
-    const lean = lean0 + walk * 0.16 - hit * 0.36 + fall * 0.42;
+    const F = FALLS[death];
+    const pelvis: Pt = [push - hit * (doubled ? 3.4 : 6) + shift * 0.7 + fall * F.x, lerp(30 + lift + squat - effort * 3.4 - hit * (doubled ? 5 : 2.4) - Math.abs(Math.cos(stride)) * 2 * walk + breath * 0.3, F.y, fall)];
+    const lean = lean0 + walk * 0.16 + hit * (doubled ? 0.4 : -0.36) + fall * F.lean;
     const T = frame(pelvis, lean);
-    const C = frame(T(0, 7.5), lean + look.hunch + breath * 0.014 + fall * 0.12);
+    const C = frame(T(0, 7.5), lean + look.hunch + breath * 0.014 + fall * F.curl);
     const twist = Math.sin(stride) * walk * 1.8 + (striking ? push * 0.18 : 0);
     const near: Pt = C(-5 * b + twist, 10.2 + breath * 0.5), far: Pt = C(5.2 * b - twist * 0.6, 10.9 + breath * 0.5);
     const neck = C(0.6, 13.5);
-    const H = frame(C(1.6 + look.hunch * 5, 19.4 - look.hunch * 5 + breath * 0.2), lean * 0.45 + look.hunch * 0.35 - hit * 0.5 + fall * 0.5 + Math.sin(t * 0.7) * 0.03 * still);
+    const H = frame(C(1.6 + look.hunch * 5, 19.4 - look.hunch * 5 + breath * 0.2), lean * lerp(0.45, F.neck, fall) + look.hunch * 0.35 + hit * (doubled ? 0.34 : -0.5) + fall * F.bow + Math.sin(t * 0.7) * 0.03 * still);
     const { lag, walk: gust } = this.trail(C(0, 6)[0], pose);
     const k: Kit = { art, pix: this.pix, look, t, walk: gust, lag, rage: clamp(pose.rage ?? 0) };
 
@@ -134,10 +161,26 @@ export class Figure {
     const drift = { x: pelvis[0] + lean * 12 + look.hunch * 12, y: pelvis[1] - 30 - look.hunch * 6 };
     const planted = !busy && Math.sin(wa) < -0.9;
     let goal: Pt = [hx + drift.x - push + (striking ? push * 0.4 : 0) + Math.sin(stride) * walk * 2.4 - hit * 4, (planted ? hy : hy + drift.y + breath * 0.5) - hit * 3];
-    if (fall > 0) { goal = [lerp(goal[0], pelvis[0] + 13, fall), lerp(goal[1], 17, fall)]; wa = lerp(wa, Math.round(wa / (Math.PI * 2)) * Math.PI * 2 - 0.35, fall); }
+    let loose: Pt | null = null, spin = 0;
+    if (fall > 0) {
+      const flat = Math.round(wa / (Math.PI * 2)) * Math.PI * 2;
+      if (death === 'vigil') {
+        // Hastes ficam de pé; lâminas são cravadas à frente
+        const pole = Math.sin(rest[2]) > 0.9, long = look.weapon === 'greatsword';
+        const end = pole ? 1.52 : -1.5, turns = Math.round((wa - end) / (Math.PI * 2)) * Math.PI * 2;
+        goal = [lerp(goal[0], pelvis[0] + 15, fall), lerp(goal[1], pole ? 36 : long ? 38 : 30, fall)];
+        wa = lerp(wa, end + turns, fall);
+      } else {
+        goal = [lerp(goal[0], pelvis[0] + F.hand[0], fall), lerp(goal[1], F.hand[1], fall)];
+        if (death === 'kneel') wa = lerp(wa, flat - 0.35, fall);
+        else { loose = [pelvis[0], pelvis[1]]; spin = lerp(wa, flat + (death === 'back' ? Math.PI * 2 : 0) - 0.04, fall); }
+      }
+    }
     // Quem se apoia na arma a ergue para andar
     if (planted) wa += walk * 2.2;
     const hand = reach(near, goal, 20.5 * (0.9 + b * 0.1));
+    // A arma escapa da mão, dá uma volta no ar e se deita no chão.
+    if (loose) loose = [lerp(hand[0], death === 'back' ? 25 : 20, fall), Math.max(2.4, lerp(hand[1], 2.4, fall) + Math.sin(fall * Math.PI) * 15)];
     const farHand = this.farHand(hand, wa, far, C, pose);
     const j: Joints = { C, T, H, near, far, hand, farHand, pelvis };
 
@@ -148,7 +191,7 @@ export class Figure {
     wear(k, j, 'back');
 
     // Pernas: passada com apoio e balanço, joelhos sempre para a frente
-    const step = (phase: number, base: number, lead: number, kneel: number): Foot => {
+    const step = (phase: number, base: number, lead: number, end: Foot): Foot => {
       const c = ((phase / (Math.PI * 2)) % 1 + 1) % 1;
       const grounded = c < 0.55;
       const u = grounded ? c / 0.55 : (c - 0.55) / 0.45;
@@ -156,9 +199,10 @@ export class Figure {
       const y = grounded ? 0 : Math.sin(u * Math.PI) * 7;
       const pitch = grounded ? (u > 0.68 ? -(u - 0.68) * 2.4 : Math.max(0, 0.18 - u) * 2.2) : lerp(-0.8, 0.4, u);
       const at = lerp(base + lead * effort * Math.sign(push || 1), x, walk) + pelvis[0] * (1 - walk) * 0.35;
-      return { x: lerp(at, pelvis[0] + kneel, fall), y: lerp(y * walk, 0.6, fall), pitch: lerp(pitch * walk, -1.1, fall) };
+      // No ar, os pés se recolhem
+      return { x: lerp(at, pelvis[0] + end.x, fall), y: lerp(y * walk + hop * 0.34, end.y, fall), pitch: lerp(pitch * walk - hop * 0.05, end.pitch, fall) };
     };
-    const farFoot = step(stride + Math.PI, 7.5 + hit * 2, 9, -11), nearFoot = step(stride, -7 - hit * 6, -5, -16);
+    const farFoot = step(stride + Math.PI, 7.5 + hit * 2, 9, F.far), nearFoot = step(stride, -7 - hit * 6, -5, F.near);
     const farHip = T(2.6 * b, 0.5), nearHip = T(-2.6 * b, 0);
 
     let bent: Pt | null = null;
@@ -180,14 +224,14 @@ export class Figure {
 
     let tip: Pt;
     if (look.weapon === 'bow') { tip = bow(k, farHand, hand, pose.attack, pose.cast); this.hand(farHand, 0.92, true); }
-    else tip = weapon(k, hand, wa);
+    else tip = loose ? weapon(k, loose, spin) : weapon(k, hand, wa);
     this.tip = [art.X(tip[0]), art.Y(tip[1])];
     // Um brilho corre pelo fio de vez em quando
     if (look.blade.metal && GLEAM.has(look.weapon)) {
       const u = (t * 0.27) % 1 / 0.12;
       if (u < 1) { const q: Pt = [lerp(hand[0], tip[0], 0.25 + u), lerp(hand[1], tip[1], 0.25 + u)]; art.dot(this.pix, q, 0xffffff, 1.4, 1.4); if (u > 0.3 && u < 0.8) { art.dot(this.pix, [q[0] - 2, q[1]], look.blade.tones[4], 5 / look.scale, 0.6); art.dot(this.pix, [q[0], q[1] + 2], look.blade.tones[4], 0.6, 5 / look.scale); } }
     }
-    if (twoHanded(look.weapon)) this.hand(farHand, thick, true);
+    if (twoHanded(look.weapon) && !loose) this.hand(farHand, thick, true);
     this.arm(k, near, hand, thick, false, C);
     if (look.spikes) for (const [x, y, l] of [[-1, 2.6, 7], [-3.4, 1, 6], [1.6, 3, 5]]) {
       const o = C(0, 0), d = C(x * 0.5, 1), base: Pt = [near[0] - 0.8 + x * 0.7, near[1] + y];
@@ -529,24 +573,25 @@ export class Figure {
   // ---------- Feras ----------
 
   private beast(pose: Pose) {
+    this.hop = 0;
     const { look, art } = this;
     const { time: t, walk, attack: atk } = pose;
     const kit: Kit = { art, pix: this.pix, look, t, ...this.trail(0, pose), rage: clamp(pose.rage ?? 0) };
-    const has = (p: 'collar' | 'sacs' | 'mane') => look.props?.includes(p), fall = ease(pose.dissolve / 0.32);
+    const has = (p: 'collar' | 'sacs' | 'mane') => look.props?.includes(p), fall = ease(pose.fall ?? 0);
     const m = look.body, back = darker(m, 0.42);
     const stride = t * 10;
-    const pounce = atk >= 0 ? keys(atk, [[0, 0], [0.26, -1], [0.44, 1], [0.6, 0.8], [1, 0]])[0] : pose.cast >= 0 ? keys(pose.cast, [[0, 0], [0.4, -0.7], [1, 0]])[0] : 0;
+    const [pounce, thrust, rear] = atk >= 0 ? keys(atk, feralKeys(pose.move)) : pose.cast >= 0 ? keys(pose.cast, [[0, 0, 0, 0], [0.4, -0.7, -5, 0], [1, 0, 0, 0]]) : [0, 0, 0];
     const up = Math.max(0, pounce), low = Math.max(0, -pounce);
     const breath = Math.sin(t * 3) * 0.5 * (1 - walk);
-    const push = pounce * 8 - pose.hit * 5;
+    const push = thrust - pose.hit * 5;
     const bound = Math.sin(stride) * walk;
-    const rump: Pt = [-15 + push, lerp(22 + up * 3 + bound * 1.6 - low * 1, 10, fall)];
-    const chest: Pt = [9 + push, lerp(23 + up * 10 - bound * 1.6 - low * 5 + breath - pose.hit * 2, 9, fall)];
+    const rump: Pt = [-15 + push, lerp(22 + up * 3 + bound * 1.6 - low * 1 - rear * 4, 6.5, ease(fall * 1.5))];
+    const chest: Pt = [9 + push, lerp(23 + up * 10 + rear * 15 - bound * 1.6 - low * 5 + breath - pose.hit * 2, 7, fall)];
     const spine: Pt = [(rump[0] + chest[0]) / 2, (rump[1] + chest[1]) / 2 + 2.4 + bound];
 
     const hind = (x: number, phase: number, c: Mat) => {
       const swing = Math.cos(phase) * walk;
-      const paw: Pt = [rump[0] + x - 3 + swing * 9 - up * 9, 1.4 + Math.max(0, Math.sin(phase)) * 5 * walk + up * 1.5];
+      const paw: Pt = [rump[0] + x - 3 + swing * 9 - up * 9 - fall * 7, 1.4 + Math.max(0, Math.sin(phase)) * 5 * walk + up * 1.5];
       const hip: Pt = [rump[0] + x * 0.5 + 1, rump[1] - 1];
       const hock: Pt = [paw[0] - 3.6 - up * 2, paw[1] + 8.6];
       const knee = joint(hip, hock, 9.6, 9.2, -1);
@@ -556,7 +601,7 @@ export class Figure {
     };
     const fore = (x: number, phase: number, c: Mat) => {
       const swing = Math.cos(phase) * walk;
-      const paw: Pt = [chest[0] + x + swing * 9 + up * 12, 1.4 + Math.max(0, Math.sin(phase)) * 5 * walk + up * 11];
+      const paw: Pt = [chest[0] + x + swing * 9 + up * 12 + rear * (x < 0 ? 13 : 7) + fall * 9, 1.4 + Math.max(0, Math.sin(phase)) * 5 * walk + up * 11 + rear * (x < 0 ? 27 : 18)];
       const shoulder: Pt = [chest[0] + x * 0.4, chest[1] - 1.5];
       const elbow = joint(shoulder, [paw[0] - 0.6, paw[1] + 3], 10, 10.6, 1);
       art.part((p) => art.tube(p, [[...shoulder, 4.6], [...elbow, 2.7]], c));
@@ -597,7 +642,7 @@ export class Figure {
     hind(-1, stride, m);
 
     // Pescoço, crânio alongado e mandíbula
-    const skull: Pt = [chest[0] + 12 + up * 3, chest[1] + 6.5 + breath + up * 2 - low * 3];
+    const skull: Pt = [chest[0] + 12 + up * 3, chest[1] + lerp(6.5, -1.6, fall) + breath + up * 2 - low * 3 + rear * 2];
     const open = 0.18 + up * 0.75 + (pose.cast >= 0 ? 0.5 : 0) + Math.max(0, Math.sin(t * 3)) * 0.05;
     const J = frame([skull[0] + 1, skull[1] - 1.8], open);
     art.part((p) => art.tube(p, [[...J(0, 0), 2], [...J(6, -0.6), 1.3], [...J(9.6, -0.2), 0.8]], back));
@@ -633,5 +678,14 @@ export class Figure {
 const monstrous = (look: Look) => look.armor === 'flesh' && (look.body === DEMON || look.body === ASH);
 const GLEAM = new Set(['sword', 'greatsword', 'broken', 'cleaver']);
 const WRAP = mat(0x9a8c78), EYE = mat(0xe8dccc);
+
+/** Onde o corpo termina em cada queda: quadril, tronco, cabeça, mão e pés. */
+interface Fall { x: number; y: number; lean: number; curl: number; neck: number; bow: number; hand: Pt; far: Foot; near: Foot }
+const FALLS: Record<Death, Fall> = {
+  kneel: { x: 2, y: 15.5, lean: 0.42, curl: 0.12, neck: 0.45, bow: 0.5, hand: [13, 17], far: { x: -11, y: 0.6, pitch: -1.1 }, near: { x: -16, y: 0.6, pitch: -1.1 } },
+  back: { x: -10, y: 8, lean: -1.42, curl: 0.06, neck: 0.9, bow: 0, hand: [-24, 5], far: { x: 21, y: 0.6, pitch: 0.2 }, near: { x: 14, y: 0.6, pitch: 0 } },
+  crumple: { x: 3, y: 9.5, lean: 0.95, curl: 0.42, neck: 0.7, bow: 0.5, hand: [24, 3], far: { x: -12, y: 0.6, pitch: -1.1 }, near: { x: -19, y: 0.6, pitch: -1.2 } },
+  vigil: { x: 0, y: 18.5, lean: 0.12, curl: 0.14, neck: 0.45, bow: 0.62, hand: [15, 30], far: { x: 10, y: 0, pitch: 0 }, near: { x: -14, y: 0.6, pitch: -1.1 } },
+};
 
 interface Foot { x: number; y: number; pitch: number }
