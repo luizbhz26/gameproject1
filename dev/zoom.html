@@ -1,14 +1,35 @@
 <!doctype html><meta charset="utf-8"><title>Zoom</title>
-<style>body{margin:8px;background:#6a6670;color:#eee;font:12px sans-serif}canvas{image-rendering:pixelated}</style><div id="f"></div>
+<style>body{margin:8px;background:#6a6670;color:#eee;font:12px sans-serif}canvas{image-rendering:pixelated}#f>div{white-space:nowrap}</style><div id="f"></div>
 <script type="module">
 import { Figure, LOOKS, REST } from '/src/art/figures.ts';
 import { dress } from '/src/art/dress.ts';
+// ?ids=a,b&p=parado,golpe&z=5 · fundo=14101c · junto=20 (pixels de folga cortados de cada lado) · vivo (anima)
 // ?itens: cada coluna é uma raridade, de comum a lendário (zona=0..3 escolhe o conjunto do chefe).
 const full = (r, zone) => Object.fromEntries(['weapon', 'armor', 'relic'].map((slot, i) => [slot, { id: i + 1, slot, rarity: r, level: 1, plus: 0, name: r === 4 ? zone : 0, mods: {}, locked: false }]));
-const q = new URLSearchParams(location.search), z = +(q.get('z') || 5);
-const poses = { parado: REST, passoA: { ...REST, time: .1, walk: 1 }, passoB: { ...REST, time: .31, walk: 1 }, arma: { ...REST, attack: .28 }, golpe: { ...REST, attack: .47 }, magia: { ...REST, cast: .6 } };
-for (const id of q.get('ids').split(',')) { const row = document.createElement('div');
-  if (q.has('itens')) { for (let r = 0; r < 5; r++) { const c = new Figure(dress(LOOKS[id], full(r, +(q.get('zona') || 0)))).draw(poses[q.get('p') || 'parado']); c.style.width = c.width * z + 'px'; row.append(c); } document.getElementById('f').append(row); continue; }
-  for (const p of (q.get('p') || Object.keys(poses).join()).split(',')) { const c = new Figure(LOOKS[id]).draw(poses[p]); c.style.width = c.width * z + 'px'; row.append(c); } document.getElementById('f').append(row); }
+const q = new URLSearchParams(location.search), z = +(q.get('z') || 5), tight = +(q.get('junto') || 0);
+if (q.has('fundo')) document.body.style.background = '#' + q.get('fundo');
+const poses = {
+  parado: REST, passoA: { ...REST, time: .1, walk: 1 }, passoB: { ...REST, time: .31, walk: 1 }, passoC: { ...REST, time: .53, walk: 1 },
+  arma: { ...REST, attack: .28 }, alto: { ...REST, attack: .38 }, golpe: { ...REST, attack: .47 }, volta: { ...REST, attack: .8 }, magia: { ...REST, cast: .6 },
+  dor: { ...REST, hit: .9 }, queda: { ...REST, dissolve: .12 }, cinza: { ...REST, dissolve: .5 }, furia: { ...REST, time: .4, rage: 1 }, furiaGolpe: { ...REST, time: .4, attack: .47, rage: 1 },
+};
+const ids = q.get('ids') === 'todos' ? Object.keys(LOOKS) : q.get('ids').split(',');
+const names = (q.get('p') || 'parado,passoA,passoB,arma,golpe,magia').split(',');
+const live = [];
+for (const id of ids) {
+  const row = document.createElement('div');
+  const add = (look, name) => {
+    const f = new Figure(look), c = f.draw(poses[name]), cut = tight * z * look.scale;
+    c.style.width = c.width * z + 'px'; c.style.margin = `0 ${-cut}px`; c.title = `${id} · ${name}`;
+    row.append(c); live.push([f, poses[name]]);
+  };
+  if (q.has('itens')) for (let r = 0; r < 5; r++) add(dress(LOOKS[id], full(r, +(q.get('zona') || 0))), names[0]);
+  else for (const p of names) add(LOOKS[id], p);
+  document.getElementById('f').append(row);
+}
+if (q.has('vivo')) {
+  const loop = (ms) => { for (const [f, p] of live) { const t = ms / 1000, u = (t / .66) % 2; f.draw({ ...p, time: t, attack: p.attack >= 0 && u < 1 ? u : -1, cast: p.cast >= 0 && u < 1 ? u : -1 }); } requestAnimationFrame(loop); };
+  requestAnimationFrame(loop);
+}
 document.title = 'ok';
 </script>

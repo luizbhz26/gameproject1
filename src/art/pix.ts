@@ -74,6 +74,29 @@ export class Pix {
     }
   }
 
+  /** Trechos horizontais de um polígono, já recortados ao quadro: para quem escreve direto em `data`. */
+  spans(points: readonly number[], run: (y: number, from: number, to: number) => void) {
+    let top = Infinity, bottom = -Infinity;
+    const n = points.length, cuts: number[] = [];
+    for (let i = 1; i < n; i += 2) { top = Math.min(top, points[i]); bottom = Math.max(bottom, points[i]); }
+    for (let y = Math.max(0, Math.round(top)), end = Math.min(this.h - 1, Math.round(bottom)); y <= end; y++) {
+      const yc = Math.min(Math.max(y, top + 0.01), bottom - 0.01);
+      let c = 0;
+      for (let i = 0; i < n; i += 2) {
+        const j = i + 2 < n ? i + 2 : 0, y1 = points[i + 1], y2 = points[j + 1];
+        if ((y1 <= yc) === (y2 <= yc)) continue;
+        const x = points[i] + ((yc - y1) / (y2 - y1)) * (points[j] - points[i]);
+        let k = c++;
+        while (k > 0 && cuts[k - 1] > x) { cuts[k] = cuts[k - 1]; k--; }
+        cuts[k] = x;
+      }
+      for (let i = 0; i + 1 < c; i += 2) {
+        const from = Math.max(0, Math.round(cuts[i])), to = Math.min(this.w - 1, Math.round(cuts[i + 1]));
+        if (to >= from) run(y, from, to);
+      }
+    }
+  }
+
   line(x1: number, y1: number, x2: number, y2: number, c: Color, thick = 1) {
     const steps = Math.ceil(Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1))) || 1;
     for (let i = 0; i <= steps; i++) {
