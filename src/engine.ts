@@ -1,83 +1,125 @@
-// Simulação pura: não conhece DOM, canvas nem relógio. Quem chama informa o tempo decorrido.
+// Simulação pura: não conhece DOM, PixiJS nem relógio. Quem chama informa o tempo decorrido.
 import {
-  BALANCE, ENEMIES, HEROES, HERO_IDS, MAX_PARTY, STAGES_PER_ZONE, ZONES,
-  type EnemyId, type HeroId, type ZoneDef,
+  BALANCE, BASE_MODS, ENEMIES, HEROES, HERO_IDS, MAX_PARTY, OATH_LEVEL, STAGES_PER_ZONE, STATUS, ZONES, talentPoints,
+  type Effect, type EnemyId, type HeroId, type Mods, type Skill, type StatusKind, type TalentNode, type Target, type ZoneDef,
 } from './data';
 
 export const TICK = 0.1;
+
+export type Talents = Record<string, number>;
 
 export interface Save {
   version: 1;
   gold: number;
   stage: number;
   maxStage: number;
-  /** true: avança ao vencer. false: repete a fase atual para juntar ouro. */
+  /** true: avança ao vencer. false: repete a fase atual para juntar cinzas. */
   pushing: boolean;
   /** Nível de cada herói já desbloqueado. */
   levels: Partial<Record<HeroId, number>>;
+  talents: Partial<Record<HeroId, Talents>>;
   party: HeroId[];
   lastSeen: number;
 }
 
+export interface Status { kind: StatusKind; value: number; left: number; source: number }
+
 export interface Unit {
   uid: number;
   side: 'hero' | 'enemy';
-  id: HeroId | EnemyId;
+  hero?: HeroId;
+  /** Aparência usada pelo renderizador. */
+  sprite: string;
   name: string;
   boss: boolean;
   hp: number;
   maxHp: number;
   atk: number;
+  mods: Mods;
   interval: number;
   threat: number;
   shield: number;
   attackIn: number;
-  skillIn: number;
+  skills: { skill: Skill; ready: number }[];
+  statuses: Status[];
 }
 
 export type GameEvent =
-  | { type: 'attack'; uid: number }
-  | { type: 'skill'; uid: number; name: string }
-  | { type: 'damage' | 'heal'; uid: number; amount: number }
+  | { type: 'attack'; uid: number; target: number }
+  | { type: 'skill'; uid: number; skill: Skill; targets: number[] }
+  | { type: 'damage'; uid: number; amount: number; crit: boolean; from: number; dot?: StatusKind }
+  | { type: 'heal'; uid: number; amount: number }
   | { type: 'unlock'; hero: HeroId };
 
 export interface Battle {
   heroes: Unit[];
   enemies: Unit[];
-  phase: 'fight' | 'victory' | 'defeat';
+  phase: 'march' | 'fight' | 'victory' | 'defeat';
   /** Segundos na fase atual do combate. */
   time: number;
 }
 
-export interface Game {
-  save: Save;
-  battle: Battle;
-  events: GameEvent[];
-  rng: () => number;
-}
+export interface Game { save: Save; battle: Battle; events: GameEvent[]; rng: () => number }
 
 export function newSave(now = 0): Save {
   return {
     version: 1, gold: 0, stage: 1, maxStage: 1, pushing: true,
-    levels: { knight: 1, priestess: 1, pyromancer: 1 },
-    party: ['knight', 'priestess', 'pyromancer'],
-    lastSeen: now,
+    levels: { knight: 1, priestess: 1, pyromancer: 1 }, talents: {},
+    party: ['knight', 'priestess', 'pyromancer'], lastSeen: now,
   };
 }
 
 export function createGame(save: Save, rng: () => number = Math.random): Game {
-  const game: Game = { save, rng, events: [], battle: { heroes: [], enemies: [], phase: 'fight', time: 0 } };
+  const game: Game = { save, rng, events: [], battle: { heroes: [], enemies: [], phase: 'march', time: 0 } };
   unlockHeroes(game);
   startBattle(game);
   return game;
 }
 
-// ---------- Números ----------
+// ---------- Talentos ----------
 
-export const heroStats = (id: HeroId, level: number) => {
+export const allNodes = (id: HeroId): TalentNode[] => [...HEROES[id].trunk, ...HEROES[id].paths.flatMap((p) => p.nodes)];
+export const chosenPath = (id: HeroId, talents: Talents = {}) => HEROES[id].paths.find((p) => talents[p.nodes[0].id]);
+export const className = (id: HeroId, talents?: Talents) => chosenPath(id, talents)?.className ?? HEROES[id].className;
+export const spentPoints = (talents: Talents = {}) => Object.values(talents).reduce((a, b) => a + b, 0);
+export const freePoints = (save: Save, id: HeroId) => talentPoints(save.levels[id] ?? 0) - spentPoints(save.talents[id]);
+
+/** Motivo pelo qual o talento não pode ser aprendido agora, ou null se pode. */
+export function talentBlock(save: Save, id: HeroId, nodeId: string): string | null {
+  const level = save.levels[id];
+  if (level === undefined) return 'Herói ainda não encontrado.';
+  const { trunk, paths } = HEROES[id];
+  const talents = save.talents[id] ?? {};
+  const chain = [trunk, ...paths.map((p) => p.nodes)].find((c) => c.some((n) => n.id === nodeId));
+  if (!chain) return 'Talento desconhecido.';
+  const index = chain.findIndex((n) => n.id === nodeId);
+  if ((talents[nodeId] ?? 0) >= chain[index].ranks) return 'Já está no máximo.';
+  if (index > 0 && !talents[chain[index - 1].id]) return `Requer ${chain[index - 1].name}.`;
+  if (chain !== trunk) {
+    const chosen = chosenPath(id, talents);
+    if (chosen && chosen.nodes !== chain) return `Já jurou o caminho de ${chosen.className}.`;
+    if (level < OATH_LEVEL) return `O juramento exige nível ${OATH_LEVEL}.`;
+  }
+  if (freePoints(save, id) < 1) return 'Sem pontos. Cada 2 níveis rendem 1 ponto.';
+  return null;
+}
+
+/** Atributos e habilidades finais de um herói. */
+export function deriveHero(id: HeroId, level: number, talents: Talents = {}) {
+  const def = HEROES[id];
+  const mods = { ...BASE_MODS };
+  const skills = [def.innate];
+  for (const node of allNodes(id)) {
+    const rank = talents[node.id] ?? 0;
+    if (!rank) continue;
+    for (const [key, value] of Object.entries(node.mods ?? {})) mods[key as keyof Mods] += value * rank;
+    if (node.skill) skills.push(node.skill);
+  }
   const scale = BALANCE.heroGrowth ** (level - 1);
-  return { hp: HEROES[id].hp * scale, atk: HEROES[id].atk * scale };
-};
+  return { hp: def.hp * scale * (1 + mods.hp), atk: def.atk * scale * (1 + mods.atk), mods, skills };
+}
+
+// ---------- Economia e fases ----------
 
 /** Custo para subir `count` níveis a partir de `level` (soma de progressão geométrica). */
 export function levelCost(level: number, count = 1): number {
@@ -95,156 +137,228 @@ export const isBossStage = (stage: number) => stage % STAGES_PER_ZONE === 0;
 
 export function zoneOf(stage: number): { zone: ZoneDef; cycle: number; step: number } {
   const index = Math.floor((stage - 1) / STAGES_PER_ZONE);
-  return {
-    zone: ZONES[index % ZONES.length],
-    cycle: Math.floor(index / ZONES.length) + 1,
-    step: ((stage - 1) % STAGES_PER_ZONE) + 1,
-  };
+  return { zone: ZONES[index % ZONES.length], cycle: Math.floor(index / ZONES.length) + 1, step: ((stage - 1) % STAGES_PER_ZONE) + 1 };
 }
+
+const enemyCount = (stage: number) => 2 + ((stage - 1) % 3);
 
 export function stageGold(stage: number): number {
   const each = BALANCE.goldPerEnemy * BALANCE.goldGrowth ** (stage - 1);
   return Math.round(each * (isBossStage(stage) ? BALANCE.bossGold : enemyCount(stage)));
 }
 
-const enemyCount = (stage: number) => 2 + ((stage - 1) % 3);
-
 // ---------- Montagem do combate ----------
 
 let nextUid = 1;
 
-function makeHero(id: HeroId, level: number): Unit {
+const readySkills = (skills: Skill[]) => skills.map((skill, i) => ({ skill, ready: skill.cooldown * 0.5 + i }));
+
+function makeHero(save: Save, id: HeroId): Unit {
   const def = HEROES[id];
-  const { hp, atk } = heroStats(id, level);
+  const { hp, atk, mods, skills } = deriveHero(id, save.levels[id] ?? 1, save.talents[id]);
   return {
-    uid: nextUid++, side: 'hero', id, name: def.name, boss: false, hp, maxHp: hp, atk,
-    interval: def.interval, threat: def.threat, shield: 0, attackIn: def.interval * 0.5, skillIn: def.skill.cooldown * 0.5,
+    uid: nextUid++, side: 'hero', hero: id, sprite: id, name: def.name, boss: false, hp, maxHp: hp, atk, mods,
+    interval: def.interval, threat: def.threat, shield: 0, attackIn: def.interval * 0.4, skills: readySkills(skills), statuses: [],
   };
 }
 
 function makeEnemies(stage: number): Unit[] {
   const { zone } = zoneOf(stage);
-  const boss = isBossStage(stage);
   const scale = BALANCE.enemyGrowth ** (stage - 1);
-  return Array.from({ length: boss ? 1 : enemyCount(stage) }, (_, i) => {
-    const id = boss ? zone.boss : zone.enemies[(stage + i) % zone.enemies.length];
+  const make = (sprite: string, name: string, hp: number, atk: number, interval: number, skills: Skill[], boss: boolean, i: number): Unit => ({
+    uid: nextUid++, side: 'enemy', sprite, name, boss, hp: hp * scale, maxHp: hp * scale, atk: atk * scale,
+    mods: { ...BASE_MODS }, interval, threat: 1, shield: 0,
+    // Escalonado para os inimigos não baterem todos juntos.
+    attackIn: interval * (0.6 + i * 0.15), skills: readySkills(skills), statuses: [],
+  });
+  if (isBossStage(stage)) {
+    const { boss } = zone;
+    return [make(boss.sprite, boss.name, BALANCE.bossHp, BALANCE.bossAtk, boss.interval, boss.skills, true, 0)];
+  }
+  return Array.from({ length: enemyCount(stage) }, (_, i) => {
+    const id: EnemyId = zone.enemies[(stage + i) % zone.enemies.length];
     const def = ENEMIES[id];
-    const hp = def.hp * scale * (boss ? BALANCE.bossHp : 1);
-    return {
-      uid: nextUid++, side: 'enemy' as const, id, name: boss ? zone.bossName : def.name, boss, hp, maxHp: hp,
-      atk: def.atk * scale * (boss ? BALANCE.bossAtk : 1), interval: def.interval, threat: 1, shield: 0,
-      // Entradas escalonadas para os inimigos não baterem todos juntos.
-      attackIn: def.interval * (0.7 + i * 0.15), skillIn: 7,
-    };
+    return make(id, def.name, def.hp, def.atk, def.interval, def.skill ? [def.skill] : [], false, i);
   });
 }
 
 function startBattle(game: Game): void {
   const { save } = game;
   game.battle = {
-    heroes: save.party.map((id) => makeHero(id, save.levels[id] ?? 1)),
+    // Quem mais atrai golpes vai na frente.
+    heroes: [...save.party].sort((a, b) => HEROES[b].threat - HEROES[a].threat).map((id) => makeHero(save, id)),
     enemies: makeEnemies(save.stage),
-    phase: 'fight',
+    phase: 'march',
     time: 0,
   };
 }
 
 // ---------- Combate ----------
 
-const alive = (units: Unit[]) => units.filter((u) => u.hp > 0);
+const isAlive = (u: Unit) => u.hp > 0;
 const hpRatio = (u: Unit) => u.hp / u.maxHp;
 const mostHurt = (units: Unit[]) => units.reduce((a, b) => (hpRatio(b) < hpRatio(a) ? b : a));
 
+function statusValue(unit: Unit, kind: StatusKind): number {
+  for (const s of unit.statuses) if (s.kind === kind) return s.value;
+  return 0;
+}
+
 function pickByThreat(units: Unit[], rng: () => number): Unit {
-  let roll = rng() * units.reduce((sum, u) => sum + u.threat, 0);
+  const weight = (u: Unit) => u.threat * (statusValue(u, 'taunt') ? 4 : 1);
+  let roll = rng() * units.reduce((sum, u) => sum + weight(u), 0);
   for (const unit of units) {
-    roll -= unit.threat;
+    roll -= weight(unit);
     if (roll < 0) return unit;
   }
   return units[units.length - 1];
 }
 
-function damage(game: Game, target: Unit, base: number): number {
-  const amount = base * (0.9 + game.rng() * 0.2);
+/** Tira escudo e depois vida. Não aplica nenhum modificador. */
+function hurt(target: Unit, amount: number): void {
   const absorbed = Math.min(target.shield, amount);
   target.shield -= absorbed;
   target.hp = Math.max(0, target.hp - (amount - absorbed));
-  game.events.push({ type: 'damage', uid: target.uid, amount });
+}
+
+const mitigation = (target: Unit) =>
+  (1 - Math.min(0.6, target.mods.guard)) * (1 - statusValue(target, 'guard')) * (1 + statusValue(target, 'vulnerable'));
+
+function strike(game: Game, source: Unit, target: Unit, power: number): number {
+  const crit = game.rng() < source.mods.crit;
+  const amount = source.atk * power * (0.9 + game.rng() * 0.2)
+    * (1 + statusValue(source, 'rally')) * (1 - statusValue(source, 'weaken'))
+    * (crit ? 1 + source.mods.critDmg : 1) * (target.boss ? 1 + source.mods.boss : 1) * mitigation(target);
+  hurt(target, amount);
+  game.events.push({ type: 'damage', uid: target.uid, amount, crit, from: source.uid });
+  if (source.mods.lifesteal) restore(game, source, amount * source.mods.lifesteal);
+  if (target.mods.thorns) {
+    const back = amount * target.mods.thorns;
+    hurt(source, back);
+    game.events.push({ type: 'damage', uid: source.uid, amount: back, crit: false, from: target.uid });
+  }
   return amount;
 }
 
-function heal(game: Game, target: Unit, amount: number): void {
+function restore(game: Game, target: Unit, amount: number, announce = true): void {
   const healed = Math.min(amount, target.maxHp - target.hp);
-  if (healed <= 0) return;
+  if (healed <= 0 || !isAlive(target)) return;
   target.hp += healed;
-  game.events.push({ type: 'heal', uid: target.uid, amount: healed });
+  if (announce) game.events.push({ type: 'heal', uid: target.uid, amount: healed });
 }
 
-/** Usa a habilidade do herói. Retorna false se ela ficaria sem efeito (e deve esperar). */
-function useHeroSkill(game: Game, unit: Unit, allies: Unit[], foes: Unit[]): boolean {
-  const { skill } = HEROES[unit.id as HeroId];
-  const announce = () => game.events.push({ type: 'skill', uid: unit.uid, name: skill.name });
-  switch (skill.kind) {
-    case 'shield':
-      announce();
-      unit.shield = unit.maxHp * skill.power;
-      return true;
-    case 'heal': {
-      const target = mostHurt(allies);
-      if (hpRatio(target) > 0.85) return false;
-      announce();
-      heal(game, target, unit.atk * skill.power);
-      return true;
-    }
-    case 'aoe':
-      announce();
-      for (const foe of foes) damage(game, foe, unit.atk * skill.power);
-      return true;
-    case 'snipe':
-      announce();
-      damage(game, foes.reduce((a, b) => (b.hp < a.hp ? b : a)), unit.atk * skill.power);
-      return true;
-    case 'drain': {
-      announce();
-      const dealt = damage(game, foes[0], unit.atk * skill.power);
-      for (const ally of allies) heal(game, ally, (dealt * 0.4) / allies.length);
-      return true;
-    }
-    case 'execute': {
-      announce();
-      const target = mostHurt(foes);
-      damage(game, target, unit.atk * skill.power * (hpRatio(target) < 0.35 ? 3 : 1));
-      return true;
+function applyStatus(source: Unit, target: Unit, effect: Extract<Effect, { do: 'status' }>): void {
+  const { status: kind } = effect;
+  let { value, time } = effect;
+  if (kind === 'burn' || kind === 'bleed' || kind === 'poison') value *= source.atk * (1 + source.mods.skill);
+  if (kind === 'regen') value *= source.atk * (1 + source.mods.heal);
+  if (kind === 'stun') {
+    value = 1;
+    if (target.boss) time *= 0.4;
+  }
+  const current = target.statuses.find((s) => s.kind === kind);
+  if (!current) target.statuses.push({ kind, value, left: time, source: source.uid });
+  else {
+    current.value = Math.max(current.value, value);
+    current.left = Math.max(current.left, time);
+  }
+}
+
+function pickTargets(to: Target, unit: Unit, allies: Unit[], foes: Unit[], rng: () => number): Unit[] {
+  switch (to) {
+    case 'self': return [unit];
+    case 'allies': return allies;
+    case 'hurt': return [mostHurt(allies)];
+    case 'enemies': return foes;
+    case 'enemy': return foes.length ? [unit.side === 'hero' ? foes[0] : pickByThreat(foes, rng)] : [];
+    case 'weakest': return foes.length ? [foes.reduce((a, b) => (b.hp < a.hp ? b : a))] : [];
+  }
+}
+
+/** Curas esperam até alguém precisar; o resto é usado assim que recarrega. */
+const worthUsing = (skill: Skill, allies: Unit[]) =>
+  !skill.effects.some((e) => e.do === 'heal') || hpRatio(mostHurt(allies)) < 0.85;
+
+function useSkill(game: Game, unit: Unit, skill: Skill, allies: Unit[], foes: Unit[]): void {
+  const touched = new Set<number>();
+  const event = { type: 'skill' as const, uid: unit.uid, skill, targets: [] as number[] };
+  game.events.push(event);
+  // O mesmo alvo recebe todos os efeitos da habilidade.
+  const chosen = new Map<Target, Unit[]>();
+  for (const effect of skill.effects) {
+    if (!chosen.has(effect.to)) chosen.set(effect.to, pickTargets(effect.to, unit, allies, foes, game.rng));
+    for (const target of chosen.get(effect.to)!) {
+      touched.add(target.uid);
+      switch (effect.do) {
+        case 'damage':
+          for (let i = 0; i < (effect.hits ?? 1) && isAlive(target); i++) {
+            const bonus = effect.execute && hpRatio(target) < 0.35 ? effect.execute : 1;
+            const dealt = strike(game, unit, target, effect.power * bonus * (1 + unit.mods.skill));
+            if (effect.drain) for (const ally of allies) restore(game, ally, (dealt * effect.drain) / allies.length);
+          }
+          break;
+        case 'heal':
+          restore(game, target, unit.atk * effect.power * (1 + unit.mods.heal));
+          break;
+        case 'shield':
+          target.shield = Math.max(target.shield, unit.maxHp * effect.power * (1 + unit.mods.heal));
+          break;
+        case 'status':
+          if (isAlive(target)) applyStatus(unit, target, effect);
+      }
     }
   }
+  event.targets = [...touched];
+}
+
+function updateStatuses(game: Game, unit: Unit): void {
+  for (const s of unit.statuses) {
+    const before = s.left;
+    s.left -= TICK;
+    // Efeitos contínuos agem uma vez por segundo.
+    if (Math.floor(before + 1e-6) === Math.floor(s.left + 1e-6)) continue;
+    if (s.kind === 'regen') restore(game, unit, s.value);
+    else if (!STATUS[s.kind].good && (s.kind === 'burn' || s.kind === 'bleed' || s.kind === 'poison')) {
+      const amount = s.value * mitigation(unit);
+      hurt(unit, amount);
+      game.events.push({ type: 'damage', uid: unit.uid, amount, crit: false, from: s.source, dot: s.kind });
+    }
+  }
+  if (unit.statuses.some((s) => s.left <= 1e-6)) unit.statuses = unit.statuses.filter((s) => s.left > 1e-6);
+  if (unit.mods.regen) restore(game, unit, unit.maxHp * unit.mods.regen * TICK, false);
 }
 
 function act(game: Game, unit: Unit): void {
-  const { battle } = game;
-  const allies = alive(unit.side === 'hero' ? battle.heroes : battle.enemies);
-  const foes = alive(unit.side === 'hero' ? battle.enemies : battle.heroes);
-  if (unit.hp <= 0 || foes.length === 0) return;
+  if (!isAlive(unit)) return;
+  updateStatuses(game, unit);
+  if (!isAlive(unit)) return;
 
-  unit.skillIn -= TICK;
-  if (unit.skillIn <= 0) {
-    if (unit.side === 'hero') {
-      if (useHeroSkill(game, unit, allies, foes)) {
-        unit.skillIn = HEROES[unit.id as HeroId].skill.cooldown;
-        return;
-      }
-    } else if (unit.boss) {
-      game.events.push({ type: 'skill', uid: unit.uid, name: 'Fúria Sombria' });
-      for (const foe of foes) damage(game, foe, unit.atk * 0.8);
-      unit.skillIn = 7;
-      return;
-    }
+  const { battle } = game;
+  const allies = (unit.side === 'hero' ? battle.heroes : battle.enemies).filter(isAlive);
+  const foes = (unit.side === 'hero' ? battle.enemies : battle.heroes).filter(isAlive);
+  if (!foes.length) return;
+
+  for (const s of unit.skills) s.ready -= TICK;
+  if (statusValue(unit, 'stun')) return;
+  unit.attackIn -= TICK * (1 + unit.mods.haste + statusValue(unit, 'haste'));
+
+  // A mais avançada na árvore tem prioridade.
+  for (let i = unit.skills.length - 1; i >= 0; i--) {
+    const slot = unit.skills[i];
+    if (slot.ready > 0 || !worthUsing(slot.skill, allies)) continue;
+    slot.ready = slot.skill.cooldown * (1 - Math.min(0.5, unit.mods.cdr));
+    // Um breve intervalo entre ações, para cada uma ser lida na tela.
+    for (const other of unit.skills) other.ready = Math.max(other.ready, 0.8);
+    unit.attackIn = Math.max(unit.attackIn, 0.6);
+    useSkill(game, unit, slot.skill, allies, foes);
+    return;
   }
 
-  unit.attackIn -= TICK;
   if (unit.attackIn <= 0) {
     unit.attackIn += unit.interval;
-    game.events.push({ type: 'attack', uid: unit.uid });
-    damage(game, unit.side === 'hero' ? foes[0] : pickByThreat(foes, game.rng), unit.atk);
+    const target = unit.side === 'hero' ? foes[0] : pickByThreat(foes, game.rng);
+    game.events.push({ type: 'attack', uid: unit.uid, target: target.uid });
+    strike(game, unit, target, 1);
   }
 }
 
@@ -252,14 +366,19 @@ export function tick(game: Game): void {
   const { battle, save } = game;
   battle.time += TICK;
 
+  if (battle.phase === 'march') {
+    if (battle.time >= BALANCE.marchSeconds) Object.assign(battle, { phase: 'fight', time: 0 });
+    return;
+  }
   if (battle.phase !== 'fight') {
-    if (battle.time >= BALANCE.pauseSeconds) startBattle(game);
+    if (battle.time >= BALANCE.pauseSeconds[battle.phase]) startBattle(game);
     return;
   }
 
-  for (const unit of [...battle.heroes, ...battle.enemies]) act(game, unit);
+  for (const unit of battle.heroes) act(game, unit);
+  for (const unit of battle.enemies) act(game, unit);
 
-  if (alive(battle.enemies).length === 0) {
+  if (!battle.enemies.some(isAlive)) {
     battle.phase = 'victory';
     battle.time = 0;
     save.gold += stageGold(save.stage);
@@ -268,10 +387,10 @@ export function tick(game: Game): void {
       save.maxStage = Math.max(save.maxStage, save.stage);
       unlockHeroes(game);
     }
-  } else if (alive(battle.heroes).length === 0 || battle.time >= BALANCE.maxFightSeconds) {
+  } else if (!battle.heroes.some(isAlive) || battle.time >= BALANCE.maxFightSeconds) {
     battle.phase = 'defeat';
     battle.time = 0;
-    // Recua e passa a juntar ouro, até o jogador decidir avançar de novo.
+    // Recua e passa a juntar cinzas, até o jogador decidir avançar de novo.
     save.stage = Math.max(1, save.stage - 1);
     save.pushing = false;
   }
@@ -303,23 +422,42 @@ function unlockHeroes(game: Game): void {
   }
 }
 
+/** Atualiza o herói em combate depois de subir nível ou mudar talentos. */
+function refreshUnit(game: Game, id: HeroId): void {
+  const unit = game.battle.heroes.find((u) => u.hero === id);
+  if (!unit) return;
+  const { hp, atk, mods, skills } = deriveHero(id, game.save.levels[id] ?? 1, game.save.talents[id]);
+  unit.hp *= hp / unit.maxHp;
+  unit.maxHp = hp;
+  unit.atk = atk;
+  unit.mods = mods;
+  unit.skills = skills.map((skill) => unit.skills.find((s) => s.skill === skill) ?? { skill, ready: skill.cooldown * 0.5 });
+}
+
 export function levelUp(game: Game, id: HeroId, count: number): boolean {
-  const { save, battle } = game;
+  const { save } = game;
   const level = save.levels[id];
   if (level === undefined || count < 1) return false;
   const cost = levelCost(level, count);
   if (save.gold < cost) return false;
   save.gold -= cost;
   save.levels[id] = level + count;
-
-  const unit = battle.heroes.find((u) => u.id === id);
-  if (unit) {
-    const { hp, atk } = heroStats(id, level + count);
-    if (unit.hp > 0) unit.hp += hp - unit.maxHp;
-    unit.maxHp = hp;
-    unit.atk = atk;
-  }
+  refreshUnit(game, id);
   return true;
+}
+
+export function learnTalent(game: Game, id: HeroId, nodeId: string): boolean {
+  if (talentBlock(game.save, id, nodeId)) return false;
+  const talents = (game.save.talents[id] ??= {});
+  talents[nodeId] = (talents[nodeId] ?? 0) + 1;
+  refreshUnit(game, id);
+  return true;
+}
+
+/** Devolve todos os pontos, sem custo. */
+export function resetTalents(game: Game, id: HeroId): void {
+  delete game.save.talents[id];
+  refreshUnit(game, id);
 }
 
 /** Coloca ou tira um herói do grupo e recomeça o combate. */

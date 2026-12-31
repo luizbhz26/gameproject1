@@ -1,0 +1,60 @@
+// Janela de talentos de um herói.
+import { HEROES, MOD_LABELS, OATH_LEVEL, type HeroId, type Mods, type TalentNode } from './data';
+import { describeMods, describeSkill } from './describe';
+import { allNodes, chosenPath, className, deriveHero, freePoints, learnTalent, resetTalents, spentPoints, talentBlock, type Game } from './engine';
+import { compact } from './format';
+
+const ranks = (node: TalentNode, rank: number) => (node.ranks > 99 ? `${rank}` : `${rank}/${node.ranks}`);
+
+function detail(game: Game, id: HeroId, node: TalentNode): string {
+  const rank = game.save.talents[id]?.[node.id] ?? 0;
+  const block = talentBlock(game.save, id, node.id);
+  const parts: string[] = [];
+  if (node.skill) parts.push(`${describeSkill(node.skill)} Recarga: ${node.skill.cooldown.toLocaleString('pt-BR')}s.`);
+  if (node.mods) parts.push(rank && node.ranks > 1 ? `Agora: ${describeMods(node.mods, rank)}.${rank < node.ranks ? ` Próximo: ${describeMods(node.mods, rank + 1)}.` : ''}` : `Passivo: ${describeMods(node.mods)}.`);
+  return `<div><h3>${node.name}</h3><p>${parts.join('<br>')}</p>${block ? `<p class="why">${block}</p>` : ''}</div>
+    <button type="button" class="go" id="learn" ${block ? 'disabled' : ''}>Aprender</button>`;
+}
+
+export function openTree(game: Game, id: HeroId, changed: () => void) {
+  const box = document.getElementById('tree') as HTMLDialogElement;
+  const def = HEROES[id];
+  let selected = allNodes(id).find((n) => !talentBlock(game.save, id, n.id)) ?? def.trunk[0];
+
+  const branch = (title: string, lore: string, nodes: TalentNode[], state = '') => `<section class="branch ${state}"><h3>${title}</h3><p class="lore">${lore}</p>${nodes.map((n) => {
+    const rank = game.save.talents[id]?.[n.id] ?? 0;
+    const cls = ['node', n.skill && 'active', rank && 'has', !talentBlock(game.save, id, n.id) && 'ready'].filter(Boolean).join(' ');
+    return `<button type="button" class="${cls}" id="n-${n.id}" data-n="${n.id}" aria-pressed="${n === selected}">${n.name}<span>${ranks(n, rank)}</span></button>`;
+  }).join('')}</section>`;
+
+  function render(focus?: string) {
+    const { save } = game;
+    const talents = save.talents[id], sworn = chosenPath(id, talents), points = freePoints(save, id);
+    const stats = deriveHero(id, save.levels[id] ?? 1, talents);
+    const extra = (Object.keys(MOD_LABELS) as (keyof Mods)[]).filter((k) => stats.mods[k] > 0 && k !== 'hp' && k !== 'atk').map((k) => describeMods({ [k]: stats.mods[k] }));
+    const scroll = box.scrollTop;
+    box.innerHTML = `<div class="tree-head"><div><h2 id="tree-name">${def.name}, ${className(id, talents)}</h2><p class="lore">${(sworn ?? def).lore}</p></div>
+        <button type="button" id="tree-close">Fechar</button></div>
+      <p class="attrs">Vida ${compact(stats.hp)} · Ataque ${compact(stats.atk)} · ${extra.join(' · ')}</p>
+      <p class="attrs"><b>${points} ${points === 1 ? 'ponto livre' : 'pontos livres'}.</b> Cada 2 níveis rendem 1 ponto.</p>
+      <div class="branches">${branch(def.className, 'O que já trazia consigo.', def.trunk)}${def.paths.map((p) =>
+        branch(p.className, sworn === p ? 'Juramento feito.' : sworn ? `Caminho fechado: jurou ser ${sworn.className}.` : `${p.lore} Juramento no nível ${OATH_LEVEL}.`, p.nodes, sworn ? (sworn === p ? 'sworn' : 'shut') : '')).join('')}</div>
+      <div class="detail" aria-live="polite">${detail(game, id, selected)}</div>
+      <h3 style="margin-top:16px">Habilidades em uso</h3>
+      <ul class="skills">${stats.skills.map((s) => `<li><b>${s.name}</b>: ${describeSkill(s)}</li>`).join('')}</ul>
+      <div class="row"><button type="button" id="respec" ${spentPoints(talents) ? '' : 'disabled'}>Devolver todos os pontos (grátis)</button></div>`;
+    box.scrollTop = scroll;
+    for (const b of box.querySelectorAll<HTMLButtonElement>('.node')) {
+      b.onclick = () => { selected = allNodes(id).find((n) => n.id === b.dataset.n)!; render(b.id); };
+    }
+    document.getElementById('tree-close')!.onclick = () => box.close();
+    document.getElementById('learn')!.onclick = () => { if (learnTalent(game, id, selected.id)) { changed(); render('learn'); } };
+    document.getElementById('respec')!.onclick = () => { resetTalents(game, id); changed(); render(); };
+    if (focus) {
+      const el = document.getElementById(focus) as HTMLButtonElement;
+      (el.disabled ? document.getElementById(`n-${selected.id}`)! : el).focus({ preventScroll: true });
+    }
+  }
+  render();
+  box.showModal();
+}

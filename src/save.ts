@@ -1,5 +1,5 @@
-import { HERO_IDS, MAX_PARTY, type HeroId } from './data';
-import { newSave, type Save } from './engine';
+import { HERO_IDS, MAX_PARTY, talentPoints, type HeroId } from './data';
+import { allNodes, newSave, spentPoints, type Save, type Talents } from './engine';
 
 const KEY = 'gameproject1.save';
 
@@ -13,6 +13,17 @@ export function parseSave(raw: string): Save | null {
 
     const levels: Save['levels'] = {};
     for (const id of HERO_IDS) if (isCount(data.levels?.[id], 1)) levels[id] = Math.floor(data.levels[id]);
+    const talents: Save['talents'] = {};
+    for (const id of HERO_IDS) {
+      const clean: Talents = {};
+      for (const node of allNodes(id)) {
+        const rank = data.talents?.[id]?.[node.id];
+        if (isCount(rank, 1)) clean[node.id] = Math.min(Math.floor(rank), node.ranks);
+      }
+      // Se a árvore mudou e a conta não fecha mais, os pontos voltam para o jogador.
+      const spent = spentPoints(clean);
+      if (spent > 0 && spent <= talentPoints(levels[id] ?? 0)) talents[id] = clean;
+    }
     const wanted: unknown[] = Array.isArray(data.party) ? data.party : [];
     const party = HERO_IDS.filter((id: HeroId) => levels[id] !== undefined && wanted.includes(id)).slice(0, MAX_PARTY);
     if (party.length === 0) return null;
@@ -20,7 +31,7 @@ export function parseSave(raw: string): Save | null {
     const maxStage = Math.floor(data.maxStage);
     return {
       version: 1, gold: data.gold, maxStage, stage: Math.min(Math.floor(data.stage), maxStage),
-      pushing: data.pushing !== false, levels, party, lastSeen: isCount(data.lastSeen, 0) ? data.lastSeen : 0,
+      pushing: data.pushing !== false, levels, talents, party, lastSeen: isCount(data.lastSeen, 0) ? data.lastSeen : 0,
     };
   } catch {
     return null;

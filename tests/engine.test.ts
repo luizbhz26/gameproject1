@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { BALANCE, HEROES } from '../src/data';
+import { BALANCE, HEROES, HERO_IDS, type HeroId } from '../src/data';
 import {
-  advance, createGame, isBossStage, levelCost, levelUp, maxAffordable, newSave, setPushing, tick, toggleParty, zoneOf,
+  advance, allNodes, chosenPath, createGame, deriveHero, learnTalent, resetTalents, talentBlock, isBossStage, levelCost, levelUp, maxAffordable, newSave, setPushing, tick, toggleParty, zoneOf,
 } from '../src/engine';
 import { parseSave } from '../src/save';
 
@@ -14,11 +14,22 @@ function seeded(seed = 1) {
   };
 }
 
+function finish(game: ReturnType<typeof createGame>) {
+  while (game.battle.phase === 'march' || game.battle.phase === 'fight') tick(game);
+}
+
+function spendAll(game: ReturnType<typeof createGame>, path: 0 | 1) {
+  for (const id of Object.keys(game.save.levels) as HeroId[]) {
+    const { trunk, paths } = HEROES[id];
+    for (const node of [...trunk, ...paths[path].nodes]) while (learnTalent(game, id, node.id));
+  }
+}
+
 describe('progressão', () => {
   it('o grupo inicial vence a primeira fase sem ajuda', () => {
     for (let seed = 0; seed < 30; seed++) {
       const game = createGame(newSave(), seeded(seed));
-      while (game.battle.phase === 'fight') tick(game);
+      finish(game);
       expect(game.battle.phase).toBe('victory');
       expect(game.save.stage).toBe(2);
       expect(game.save.gold).toBeGreaterThan(0);
@@ -27,14 +38,14 @@ describe('progressão', () => {
 
   it('derrota recua uma fase e para de avançar', () => {
     const game = createGame({ ...newSave(), stage: 40, maxStage: 40 }, seeded());
-    while (game.battle.phase === 'fight') tick(game);
+    finish(game);
     expect(game.battle.phase).toBe('defeat');
     expect(game.save).toMatchObject({ stage: 39, maxStage: 40, pushing: false });
     setPushing(game, true);
     expect(game.save.stage).toBe(40);
   });
 
-  it('um jogador ativo encontra um ritmo razoável', () => {
+  it.each([0, 1] as const)('um jogador ativo encontra um ritmo razoável (caminho %i)', (path) => {
     const game = createGame(newSave(), seeded(7));
     const reached: Record<number, number> = {};
     for (let minute = 1; minute <= 120; minute++) {
@@ -45,10 +56,11 @@ describe('progressão', () => {
           if (!levelUp(game, id, 1)) break;
         }
       }
+      spendAll(game, path);
       if (!game.save.pushing) setPushing(game, true);
       reached[minute] = game.save.maxStage;
     }
-    if (process.env.PACE) console.log([1, 5, 10, 20, 30, 60, 120].map((m) => `${m}min: fase ${reached[m]}`).join(' | '), game.save.levels);
+    if (process.env.PACE) process.stderr.write([1, 5, 10, 20, 30, 60, 120].map((m) => `${m}min: fase ${reached[m]}`).join(' | ') + JSON.stringify(game.save.levels) + '\n');
     expect(reached[5]).toBeGreaterThanOrEqual(5);
     expect(reached[60]).toBeGreaterThan(20);
     expect(reached[120]).toBeLessThan(120);
@@ -57,7 +69,7 @@ describe('progressão', () => {
   it('zonas têm 10 fases, com chefe na última', () => {
     expect(zoneOf(10)).toMatchObject({ step: 10, cycle: 1 });
     expect(zoneOf(11)).toMatchObject({ step: 1, cycle: 1 });
-    expect(zoneOf(31).cycle).toBe(2);
+    expect(zoneOf(41).cycle).toBe(2);
     expect(isBossStage(10)).toBe(true);
     expect(isBossStage(11)).toBe(false);
   });
@@ -76,14 +88,59 @@ describe('grupo e níveis', () => {
   });
 
   it('desbloqueia heróis pela fase e respeita o limite do grupo', () => {
-    const game = createGame({ ...newSave(), stage: 15, maxStage: 15 }, seeded());
+    const game = createGame({ ...newSave(), stage: 12, maxStage: 12 }, seeded());
     expect(game.save.party).toContain('huntress');
-    expect(HEROES.necromancer.unlockStage).toBe(15);
+    expect(HEROES.necromancer.unlockStage).toBe(12);
     expect(game.save.levels.necromancer).toBeDefined();
     expect(toggleParty(game, 'necromancer')).toBe(false);
     toggleParty(game, 'pyromancer');
     expect(toggleParty(game, 'necromancer')).toBe(true);
     expect(game.save.party).toHaveLength(4);
+  });
+});
+
+describe('talentos', () => {
+  const veteran = (level = 60) => createGame({ ...newSave(), levels: { knight: level, priestess: level, pyromancer: level } }, seeded());
+
+  it('exige a ordem, o nível do juramento e pontos livres', () => {
+    const game = veteran(8);
+    expect(talentBlock(game.save, 'knight', 't2')).toMatch('Requer');
+    expect(talentBlock(game.save, 'knight', 'a1')).toMatch('nível 10');
+    for (let i = 0; i < 4; i++) expect(learnTalent(game, 'knight', 't1')).toBe(true);
+    expect(learnTalent(game, 'knight', 't1')).toBe(false);
+  });
+
+  it('o juramento exclui o outro caminho até redistribuir', () => {
+    const game = veteran();
+    expect(learnTalent(game, 'knight', 'a1')).toBe(true);
+    expect(chosenPath('knight', game.save.talents.knight)?.className).toBe('Guardião do Túmulo');
+    expect(learnTalent(game, 'knight', 'b1')).toBe(false);
+    resetTalents(game, 'knight');
+    expect(learnTalent(game, 'knight', 'b1')).toBe(true);
+  });
+
+  it('toda habilidade de todo herói funciona em combate', () => {
+    for (const id of HERO_IDS) for (const path of [0, 1] as const) {
+      const game = createGame({ ...newSave(), stage: 40, maxStage: 40, levels: { [id]: 60 }, party: [id] }, seeded());
+      spendAll(game, path);
+      const { skills } = deriveHero(id, 60, game.save.talents[id]);
+      expect(skills).toHaveLength(4);
+      const used = new Set<string>();
+      game.battle.heroes[0].mods.regen = 0;
+      for (let i = 0; i < 600; i++) {
+        game.events.length = 0;
+        // Ferido, mas nunca morto, para as curas também dispararem.
+        for (const u of [...game.battle.heroes, ...game.battle.enemies]) u.hp = u.maxHp * 0.5;
+        tick(game);
+        for (const e of game.events) if (e.type === 'skill') used.add(e.skill.name);
+        for (const u of [...game.battle.heroes, ...game.battle.enemies]) expect(Number.isFinite(u.hp)).toBe(true);
+      }
+      for (const s of skills) expect(used, `${id}: ${s.name}`).toContain(s.name);
+    }
+  });
+
+  it('ids de talentos são únicos por herói', () => {
+    for (const id of HERO_IDS) expect(new Set(allNodes(id).map((n) => n.id)).size).toBe(allNodes(id).length);
   });
 });
 
@@ -96,8 +153,19 @@ describe('offline e save', () => {
     expect(result.gold).toBeGreaterThan(0);
   });
 
+  it('oito horas offline são simuladas em poucos segundos', () => {
+    const levels = { knight: 60, priestess: 60, pyromancer: 60, huntress: 60 };
+    const game = createGame({ ...newSave(), stage: 34, maxStage: 34, levels, party: ['knight', 'priestess', 'pyromancer', 'huntress'], pushing: false }, seeded());
+    spendAll(game, 0);
+    const start = performance.now();
+    advance(game, 8 * 3600);
+    if (process.env.PACE) process.stderr.write(`8h em ${Math.round(performance.now() - start)}ms\n`);
+    expect(performance.now() - start).toBeLessThan(5000);
+  });
+
   it('faz ida e volta e rejeita dados inválidos', () => {
-    const save = { ...newSave(123), gold: 42 };
+    const save = { ...newSave(123), gold: 42, levels: { ...newSave().levels, knight: 10 }, talents: { knight: { t1: 3 } } };
+    expect(parseSave(JSON.stringify({ ...save, talents: { knight: { t1: 5, t2: 1 } } }))!.talents).toEqual({});
     expect(parseSave(JSON.stringify(save))).toEqual(save);
     for (const bad of ['', '{', 'null', '{"version":2}', JSON.stringify({ ...save, gold: null }), JSON.stringify({ ...save, party: ['x'] })]) {
       expect(parseSave(bad)).toBeNull();

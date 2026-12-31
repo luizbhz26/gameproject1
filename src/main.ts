@@ -1,0 +1,235 @@
+import './style.css';
+import { Figure, REST, lookFor } from './art/figures';
+import { BALANCE, HEROES, HERO_IDS, MAX_PARTY, STAGES_PER_ZONE, type HeroId } from './data';
+import {
+  TICK, advance, chosenPath, className, createGame, deriveHero, freePoints, levelCost, levelUp, maxAffordable, newSave, setPushing, tick, toggleParty, zoneOf,
+  type Battle, type Game, type GameEvent,
+} from './engine';
+import { compact, duration } from './format';
+import { loadSave, storeSave } from './save';
+import { openTree } from './tree';
+import { Stage } from './view/stage';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+const game: Game = createGame(loadSave(Date.now()));
+let stage: Stage | null = null;
+let buyAmount = 1;
+
+// ---------- Avisos ----------
+
+const banners: { html: string; death: boolean }[] = [];
+let bannerBusy = false;
+
+/** `title` e `sub` vêm sempre dos dados do jogo, nunca de fora. */
+function banner(title: string, sub = '', death = false) {
+  if (banners.length < 3) banners.push({ html: `<div>${title}${sub ? `<small>${sub}</small>` : ''}</div>`, death });
+  if (!bannerBusy) nextBanner();
+}
+
+function nextBanner() {
+  const next = banners.shift();
+  bannerBusy = !!next;
+  if (!next) return;
+  const el = $('banner');
+  el.innerHTML = next.html;
+  el.className = '';
+  void el.offsetWidth; // reinicia a animação
+  el.className = next.death ? 'show death' : 'show';
+  setTimeout(nextBanner, 2600);
+}
+
+function note(title: string, text: string, actions: [string, (() => void) | null][]) {
+  const box = $<HTMLDialogElement>('note');
+  box.innerHTML = `<h2>${title}</h2><p>${text}</p><div class="row"></div>`;
+  for (const [label, run] of actions) {
+    const b = document.createElement('button');
+    b.textContent = label;
+    if (run) b.className = 'go';
+    b.onclick = () => { box.close(); run?.(); };
+    box.querySelector('.row')!.append(b);
+  }
+  if (!box.open) box.showModal();
+}
+
+// ---------- Fichas dos heróis ----------
+
+interface Card { root: HTMLElement; portrait: string; set: (name: string, text: string) => void; level: HTMLButtonElement; talents: HTMLButtonElement; party: HTMLButtonElement }
+
+function makeCard(id: HeroId): Card {
+  const root = document.createElement('article');
+  root.innerHTML = `<canvas width="46" height="52"></canvas>
+    <div><h3><b data-f="name"></b><span data-f="level"></span></h3><p class="class" data-f="class"></p><p class="stats" data-f="stats"></p></div>
+    <div class="acts"><button type="button" class="level go"><span data-f="up"></span><span data-f="cost"></span></button>
+    <button type="button" class="talents"></button><button type="button" class="party"></button></div>`;
+  const cache = new Map<string, string>();
+  const card: Card = {
+    root, portrait: '',
+    set(name, text) {
+      if (cache.get(name) === text) return;
+      cache.set(name, text);
+      root.querySelector(`[data-f=${name}]`)!.textContent = text;
+    },
+    level: root.querySelector('.level')!, talents: root.querySelector('.talents')!, party: root.querySelector('.party')!,
+  };
+  card.level.onclick = () => { levelUp(game, id, purchase(id).count); refresh(); };
+  card.talents.onclick = () => openTree(game, id, () => { save(); refresh(); });
+  card.party.onclick = () => { toggleParty(game, id); save(); refresh(); };
+  $('heroes').append(root);
+  return card;
+}
+
+const cards = Object.fromEntries(HERO_IDS.map((id) => [id, makeCard(id)])) as Record<HeroId, Card>;
+
+function purchase(id: HeroId) {
+  const level = game.save.levels[id] ?? 1;
+  const count = buyAmount || Math.max(1, maxAffordable(level, game.save.gold));
+  return { count, cost: levelCost(level, count) };
+}
+
+function drawPortrait(card: Card, id: HeroId) {
+  const key = `${id}:${chosenPath(id, game.save.talents[id])?.id ?? ''}`;
+  if (card.portrait === key) return;
+  card.portrait = key;
+  const figure = new Figure(lookFor(...(key.split(':') as [string, string])));
+  const ctx = card.root.querySelector('canvas')!.getContext('2d')!;
+  ctx.clearRect(0, 0, 46, 52);
+  ctx.drawImage(figure.draw({ ...REST, time: 0.4 }), 23 - figure.ox - 2, 50 - figure.oy);
+}
+
+function setText(el: HTMLElement, text: string) { if (el.textContent !== text) el.textContent = text; }
+
+function refresh() {
+  const { save } = game;
+  setText($('gold'), compact(save.gold));
+  for (const id of HERO_IDS) {
+    const card = cards[id], def = HEROES[id], level = save.levels[id];
+    drawPortrait(card, id);
+    const locked = level === undefined, inParty = save.party.includes(id);
+    card.root.className = `hero${locked ? ' locked' : inParty ? '' : ' out'}`;
+    for (const b of [card.level, card.talents, card.party]) b.hidden = locked;
+    card.set('name', locked ? 'Alguém espera' : def.name);
+    card.set('level', locked ? '' : `Nível ${level}`);
+    card.set('class', locked ? `Alcance a fase ${def.unlockStage} para encontrar.` : className(id, save.talents[id]));
+    if (locked) { card.set('stats', ''); continue; }
+    const { hp, atk } = deriveHero(id, level, save.talents[id]);
+    card.set('stats', `Vida ${compact(hp)} · Ataque ${compact(atk)}`);
+    const { count, cost } = purchase(id);
+    card.set('up', count > 1 ? `Subir ${count} níveis` : 'Subir nível');
+    card.set('cost', `${compact(cost)} cinzas`);
+    card.level.disabled = save.gold < cost;
+    const points = freePoints(save, id);
+    const label = `Talentos|${points}`;
+    if (card.talents.dataset.v !== label) {
+      card.talents.dataset.v = label;
+      card.talents.innerHTML = `Talentos${points > 0 ? `<span class="points" title="Pontos livres">${points}</span>` : ''}`;
+    }
+    setText(card.party, inParty ? 'Dispensar' : save.party.length >= MAX_PARTY ? 'Grupo cheio' : 'Convocar');
+    card.party.disabled = inParty ? save.party.length === 1 : save.party.length >= MAX_PARTY;
+  }
+
+  const { zone, cycle, step } = zoneOf(save.stage);
+  setText($('zone'), zone.name + (cycle > 1 ? ` · ciclo ${cycle}` : ''));
+  setText($('step'), `Fase ${save.stage} · ${step === STAGES_PER_ZONE ? 'chefe' : `${step} de ${STAGES_PER_ZONE}`}`);
+  const push = $('push');
+  setText(push, save.pushing ? 'Parar e juntar cinzas' : `Avançar à fase ${save.maxStage}`);
+  push.classList.toggle('go', !save.pushing);
+
+  const boss = game.battle.enemies.find((e) => e.boss);
+  $('boss').hidden = !boss || game.battle.phase === 'victory' || game.battle.phase === 'march';
+  if (boss) {
+    setText($('boss-name'), boss.name);
+    for (const id of ['boss-hp', 'boss-lag']) $(id).style.transform = `scaleX(${boss.hp / boss.maxHp})`;
+  }
+}
+
+// ---------- Laço principal ----------
+
+let last = Date.now();
+let pendingTime = 0;
+let shownBattle: Battle | null = null;
+let shownPhase: Battle['phase'] | null = null;
+let shownZone = '';
+
+function announce(events: GameEvent[]) {
+  const { battle } = game;
+  for (const e of events) if (e.type === 'unlock') banner(HEROES[e.hero].name, `${HEROES[e.hero].className} oferece a própria lâmina.`);
+  if (battle !== shownBattle) {
+    shownBattle = battle;
+    const { zone } = zoneOf(game.save.stage);
+    if (zone.name !== shownZone) banner((shownZone = zone.name));
+  }
+  if (battle.phase !== shownPhase) {
+    shownPhase = battle.phase;
+    if (battle.phase === 'defeat') banner('As cinzas te chamam', 'O grupo recua. Fique mais forte e volte a avançar.', true);
+    if (battle.phase === 'victory' && battle.enemies[0].boss) banner('Horror silenciado', `${battle.enemies[0].name} tombou.`);
+  }
+}
+
+function step() {
+  const now = Date.now();
+  const elapsed = Math.max(0, (now - last) / 1000);
+  last = now;
+  // Aba suspensa ou computador dormindo: recupera tudo de uma vez.
+  if (elapsed > 5) { catchUp(elapsed); return; }
+  pendingTime += elapsed;
+  const events: GameEvent[] = [];
+  while (pendingTime >= TICK) {
+    pendingTime -= TICK;
+    tick(game);
+    events.push(...game.events);
+    game.events.length = 0;
+  }
+  if (!document.hidden) {
+    stage?.handle(events);
+    announce(events);
+    refresh();
+  }
+}
+
+function catchUp(seconds: number) {
+  const result = advance(game, seconds);
+  refresh();
+  if (seconds < 60) return;
+  const capped = seconds > BALANCE.offlineCapSeconds ? ` (o limite é ${duration(BALANCE.offlineCapSeconds)})` : '';
+  note('Enquanto você descansava', `O grupo lutou por ${duration(result.seconds)}${capped} e juntou <b>${compact(result.gold)} cinzas</b>${result.stages ? `, avançando ${result.stages} ${result.stages === 1 ? 'fase' : 'fases'}` : ''}.`, [['Seguir viagem', () => {}]]);
+}
+
+function save() {
+  if (!storeSave(game.save, Date.now())) setText($('saved'), 'Este navegador bloqueou o armazenamento: o progresso some ao fechar a página.');
+}
+
+for (const b of document.querySelectorAll<HTMLButtonElement>('#amount button')) {
+  b.onclick = () => {
+    buyAmount = Number(b.dataset.n);
+    for (const o of document.querySelectorAll('#amount button')) o.setAttribute('aria-pressed', String(o === b));
+    refresh();
+  };
+}
+document.querySelector<HTMLButtonElement>('#amount button')!.click();
+
+$('push').onclick = () => { setPushing(game, !game.save.pushing); refresh(); };
+$('reset').onclick = () => note('Recomeçar do zero?', 'Todos os níveis, talentos e cinzas serão apagados. Não há como desfazer.', [
+  ['Manter progresso', null],
+  ['Apagar tudo', () => {
+    const fresh = createGame(newSave(Date.now()));
+    Object.assign(game, { save: fresh.save, battle: fresh.battle, events: [] });
+    shownZone = '';
+    save();
+    refresh();
+  }],
+]);
+
+const away = game.save.lastSeen ? (Date.now() - game.save.lastSeen) / 1000 : 0;
+if (away > 5) catchUp(away);
+refresh();
+last = Date.now();
+setInterval(step, 100);
+setInterval(save, 10_000);
+addEventListener('pagehide', save);
+document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+
+Stage.create($('stage'), game).then((s) => { stage = s; }, (error) => {
+  console.error(error);
+  banner('Sem imagem', 'Este navegador não oferece WebGL. O grupo segue lutando mesmo assim.');
+});
