@@ -87,6 +87,11 @@ export const LOOKS: Record<string, Look> = {
   hellhound: beast({ scale: 1.1, body: ASH, cloth: EMBER, glow: 0xff6010 }),
   demon: human({ scale: 1.12, armor: 'flesh', body: DEMON, cloth: BLACK, skin: DEMON, trim: GOLD, head: 'horned', weapon: 'claws', bulk: 1.28, hunch: 0.2, wings: true, glow: 0xffa030 }),
 
+  gravedigger: human({ scale: 1.15, body: BROWN, cloth: BLACK, skin: DEAD, trim: IRON, head: 'hood', weapon: 'spear', blade: IRON, cape: 0.5, bulk: 1.25, hunch: 0.3, glow: 0xffb060 }),
+  drowned: human({ scale: 1.15, armor: 'plate', body: RUST, cloth: GREEN, skin: DEAD, trim: GREEN, head: 'greathelm', weapon: 'greatsword', blade: RUST, cape: 0.7, bulk: 1.25, hunch: 0.12, glow: 0xa8e050 }),
+  bellringer: human({ scale: 1.18, armor: 'cloth', body: GREY, cloth: BLUE, trim: GOLD, head: 'sack', weapon: 'axe', blade: GOLD, robe: true, cape: 0.4, bulk: 1.35, hunch: 0.3, glow: 0x9cc8ff }),
+  pyreknight: human({ scale: 1.18, armor: 'plate', body: ASH, cloth: EMBER, skin: ASH, trim: COPPER, head: 'horned', weapon: 'greatsword', blade: COPPER, cape: 0.9, bulk: 1.3, glow: 0xff7a20 }),
+
   bossKing: human({ scale: 1.75, armor: 'plate', body: IRON, cloth: RED, skin: BONE, trim: GOLD, head: 'crown', weapon: 'greatsword', blade: RUST, cape: 1, bulk: 1.24, hunch: 0.14, glow: 0xff6040 }),
   bossWitch: human({ scale: 1.75, armor: 'cloth', body: GREEN, cloth: PURPLE, skin: DEAD, trim: BONE, head: 'hat', weapon: 'staff', blade: BROWN, robe: true, cape: 1, bulk: 1.08, hunch: 0.34, glow: 0xb0f050 }),
   bossSeraph: human({ scale: 1.8, armor: 'cloth', body: WHITE, cloth: BLUE, trim: GOLD, head: 'halo', weapon: 'scythe', robe: true, floats: true, wings: true, cape: 0.8, bulk: 0.92, glow: 0xa8d8ff }),

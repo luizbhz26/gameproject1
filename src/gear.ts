@@ -118,9 +118,10 @@ export function salvageValue(item: Item): number {
 
 // ---------- Queda ----------
 
-export type DropKind = 'normal' | 'boss' | 'firstBoss';
+export type DropKind = 'normal' | 'elite' | 'boss' | 'firstBoss';
 export const DROPS: Record<DropKind, { chance: number; weights: number[] }> = {
   normal: { chance: 0.1, weights: [62, 27, 9, 1.8, 0.2] },
+  elite: { chance: 0.35, weights: [15, 48, 28, 8, 1] },
   boss: { chance: 0.45, weights: [0, 45, 38, 13, 4] },
   firstBoss: { chance: 1, weights: [0, 0, 70, 24, 6] },
 };
