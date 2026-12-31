@@ -13,6 +13,10 @@ npm run build    # versão final em dist/
 
 Com `npm run dev` ligado, `/dev/arte.html` mostra todos os personagens, `/dev/arte.html?cenas&ciclo=2` os cenários, `/dev/efeitos.html` os efeitos e `/dev/zoom.html?ids=knight,bossKing` as poses ampliadas (com `&itens`, um herói em cada raridade).
 
+## Renascimento
+
+Depois de derrotar Azgaroth (fase 40), o grupo pode renascer: fase, níveis, cinzas e talentos voltam ao começo em troca de almas, gastas em melhorias permanentes (`src/legacy.ts`, janela em `src/shrine.ts`). Heróis, itens, fragmentos e memórias ficam, e os talentos antigos são reaprendidos sozinhos.
+
 ## Organização
 
 | Arquivo | Função |

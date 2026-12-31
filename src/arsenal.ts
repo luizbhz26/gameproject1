@@ -2,10 +2,10 @@
 import { itemIcon } from './art/icons';
 import { HEROES, HERO_IDS, STAGES_PER_ZONE, type HeroId } from './data';
 import { describeMods, describeSkill } from './describe';
-import { equip, equipBest, findItem, goToStage, salvage, unequip, upgradeItem, zoneOf, type Game } from './engine';
+import { equip, equipBest, findItem, goToStage, salvage, unequip, upgradeItem, upgradePrice, zoneOf, type Game } from './engine';
 import { compact } from './format';
 import {
-  BAG_SIZE, LEGENDARY, LEGENDS, MAX_PLUS, RARITIES, SLOTS, SLOT_NAMES, itemName, itemScore, legendOf, mainValue, salvageValue, upgradeCost,
+  BAG_SIZE, LEGENDARY, LEGENDS, MAX_PLUS, RARITIES, SLOTS, SLOT_NAMES, itemName, itemScore, legendOf, mainValue, salvageValue,
   type Item, type Slot,
 } from './gear';
 
@@ -66,7 +66,7 @@ export function openArsenal(game: Game, hero: HeroId, slot: Slot, changed: () =>
       return `<div class="sheet"><p>${save.bag.length ? 'Toque em um item para ver o que ele faz.' : 'A mochila está vazia. Inimigos às vezes deixam itens cair, e a primeira vitória sobre cada chefe garante um item raro ou melhor.'}</p></div>`;
     }
     const { item, hero: owner } = found, worn = save.gear[hero]?.[item.slot];
-    const cost = upgradeCost(item), maxed = item.plus >= MAX_PLUS;
+    const cost = upgradePrice(save, item), maxed = item.plus >= MAX_PLUS;
     return `<div class="sheets">${sheet(item, hero, owner ? 'Em uso' : 'Na mochila')}${!owner && worn ? sheet(worn, hero, 'Usando agora') : ''}</div>
       <div class="acts">
         ${owner ? `<button type="button" id="g-off" ${save.bag.length >= BAG_SIZE ? 'disabled' : ''}>${save.bag.length >= BAG_SIZE ? 'Mochila cheia' : 'Tirar'}</button>` : `<button type="button" class="go" id="g-on">Equipar em ${HEROES[hero].name}</button>`}

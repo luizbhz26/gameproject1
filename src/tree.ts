@@ -1,7 +1,7 @@
 // Janela de talentos de um herói.
 import { HEROES, MOD_LABELS, OATH_LEVEL, type HeroId, type Mods, type TalentNode } from './data';
 import { describeMods, describeSkill, describeTrigger } from './describe';
-import { allNodes, chosenPath, className, deriveHero, freePoints, learnTalent, resetTalents, spentPoints, talentBlock, type Game } from './engine';
+import { allNodes, chosenPath, className, heroStats, freePoints, learnTalent, resetTalents, spentPoints, talentBlock, type Game } from './engine';
 import { compact } from './format';
 import { PATH_STORIES } from './lore';
 
@@ -34,7 +34,7 @@ export function openTree(game: Game, id: HeroId, changed: () => void) {
   function render(focus?: string) {
     const { save } = game;
     const talents = save.talents[id], sworn = chosenPath(id, talents), points = freePoints(save, id);
-    const stats = deriveHero(id, save.levels[id] ?? 1, talents, save.gear[id], save.party);
+    const stats = heroStats(save, id);
     const extra = (Object.keys(MOD_LABELS) as (keyof Mods)[]).filter((k) => stats.mods[k] > 0 && k !== 'hp' && k !== 'atk').map((k) => describeMods({ [k]: stats.mods[k] }));
     const scroll = box.scrollTop;
     box.innerHTML = `<div class="tree-head"><div><h2 id="tree-name">${def.name}, ${className(id, talents)}</h2><p class="lore">${(sworn ?? def).lore}</p></div>

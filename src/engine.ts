@@ -4,6 +4,7 @@ import {
   type Effect, type EliteId, type EnemyId, type HeroId, type Mods, type Skill, type StatusKind, type TalentNode, type Target, type Trigger, type TriggerOn, type ZoneDef,
 } from './data';
 import { BAG_SIZE, MAX_PLUS, SLOTS, gearBonus, itemScore, legendOf, rollItem, salvageValue, upgradeCost, type Gear, type Item, type Slot } from './gear';
+import { REBIRTH_STAGE, attackBonus, dropBonus, extraPoints, goldBonus, healthBonus, LEGACY, legacyCost, offlineHours, soulsFor, startLevel, upgradeDiscount, type Legacy, type LegacyId } from './legacy';
 import { activeBonds } from './lore';
 
 export const TICK = 0.1;
@@ -27,6 +28,15 @@ export interface Save {
   autoSalvage: number;
   nextItem: number;
   party: HeroId[];
+  /** Fase mais alta de todas as vidas. */
+  bestStage: number;
+  /** Nível mais alto de cada herói em vidas passadas: mantém as memórias reveladas. */
+  memories: Partial<Record<HeroId, number>>;
+  /** Talentos da vida anterior, reaprendidos sozinhos conforme há pontos. */
+  plan: Partial<Record<HeroId, Talents>>;
+  souls: number;
+  legacy: Legacy;
+  rebirths: number;
   lastSeen: number;
 }
 
@@ -84,7 +94,8 @@ export function newSave(now = 0): Save {
   return {
     version: 1, gold: 0, stage: 1, maxStage: 1, pushing: true,
     levels: { knight: 1, priestess: 1, pyromancer: 1 }, talents: {}, gear: {}, bag: [], shards: 0, autoSalvage: -1, nextItem: 1,
-    party: ['knight', 'priestess', 'pyromancer'], lastSeen: now,
+    party: ['knight', 'priestess', 'pyromancer'],
+    bestStage: 1, memories: {}, plan: {}, souls: 0, legacy: {}, rebirths: 0, lastSeen: now,
   };
 }
 
@@ -101,7 +112,8 @@ export const allNodes = (id: HeroId): TalentNode[] => [...HEROES[id].trunk, ...H
 export const chosenPath = (id: HeroId, talents: Talents = {}) => HEROES[id].paths.find((p) => talents[p.nodes[0].id]);
 export const className = (id: HeroId, talents?: Talents) => chosenPath(id, talents)?.className ?? HEROES[id].className;
 export const spentPoints = (talents: Talents = {}) => Object.values(talents).reduce((a, b) => a + b, 0);
-export const freePoints = (save: Save, id: HeroId) => talentPoints(save.levels[id] ?? 0) - spentPoints(save.talents[id]);
+export const totalPoints = (level: number, legacy: Legacy) => talentPoints(level) + extraPoints(legacy);
+export const freePoints = (save: Save, id: HeroId) => totalPoints(save.levels[id] ?? 0, save.legacy) - spentPoints(save.talents[id]);
 
 /** Motivo pelo qual o talento não pode ser aprendido agora, ou null se pode. */
 export function talentBlock(save: Save, id: HeroId, nodeId: string): string | null {
@@ -131,7 +143,7 @@ export function talentBlock(save: Save, id: HeroId, nodeId: string): string | nu
 }
 
 /** Atributos e habilidades finais de um herói. */
-export function deriveHero(id: HeroId, level: number, talents: Talents = {}, gear: Gear = {}, party: HeroId[] = []) {
+export function deriveHero(id: HeroId, level: number, talents: Talents = {}, gear: Gear = {}, party: HeroId[] = [], legacy: Legacy = {}) {
   const def = HEROES[id];
   const mods = { ...BASE_MODS };
   if (party.includes(id)) for (const bond of activeBonds(party)) for (const [key, value] of Object.entries(bond.mods)) mods[key as keyof Mods] += value;
@@ -153,8 +165,12 @@ export function deriveHero(id: HeroId, level: number, talents: Talents = {}, gea
   }
   const scale = BALANCE.heroGrowth ** (level - 1);
   const bonus = gearBonus(gear);
-  return { hp: def.hp * scale * (1 + mods.hp) * (1 + bonus.hp), atk: def.atk * scale * (1 + mods.atk) * (1 + bonus.atk), mods, skills, triggers };
+  return { hp: def.hp * healthBonus(legacy) * scale * (1 + mods.hp) * (1 + bonus.hp), atk: def.atk * attackBonus(legacy) * scale * (1 + mods.atk) * (1 + bonus.atk), mods, skills, triggers };
 }
+
+/** Atributos de um herói com tudo o que o save lhe dá. */
+export const heroStats = (save: Save, id: HeroId) =>
+  deriveHero(id, save.levels[id] ?? 1, save.talents[id], save.gear[id], save.party, save.legacy);
 
 // ---------- Economia e fases ----------
 
@@ -193,7 +209,7 @@ const readySkills = (skills: Skill[]) => skills.map((skill, i) => ({ skill, read
 
 function makeHero(save: Save, id: HeroId): Unit {
   const def = HEROES[id];
-  const { hp, atk, mods, skills, triggers } = deriveHero(id, save.levels[id] ?? 1, save.talents[id], save.gear[id], save.party);
+  const { hp, atk, mods, skills, triggers } = heroStats(save, id);
   return {
     uid: nextUid++, side: 'hero', hero: id, sprite: id, name: def.name, boss: false, hp, maxHp: hp, atk, mods,
     interval: def.interval, threat: def.threat, shield: 0, attackIn: def.interval * 0.4, skills: readySkills(skills), statuses: [], triggers: freshTriggers(triggers),
@@ -517,13 +533,14 @@ export function tick(game: Game): void {
   if (!battle.enemies.some(isAlive)) {
     battle.phase = 'victory';
     battle.time = 0;
-    save.gold += stageGold(save.stage);
+    save.gold += Math.round(stageGold(save.stage) * goldBonus(save.legacy));
     const first = save.pushing && save.stage === save.maxStage;
-    const item = rollItem(!isBossStage(save.stage) ? (battle.enemies.some((e) => e.elite) ? 'elite' : 'normal') : first ? 'firstBoss' : 'boss', save.stage, save.nextItem, game.rng);
+    const item = rollItem(!isBossStage(save.stage) ? (battle.enemies.some((e) => e.elite) ? 'elite' : 'normal') : first ? 'firstBoss' : 'boss', save.stage, save.nextItem, game.rng, dropBonus(save.legacy));
     if (item) gainItem(game, item);
     if (save.pushing) {
       save.stage++;
       save.maxStage = Math.max(save.maxStage, save.stage);
+      save.bestStage = Math.max(save.bestStage, save.maxStage);
       unlockHeroes(game);
     }
   } else if (!battle.heroes.some(isAlive) || battle.time >= BALANCE.maxFightSeconds) {
@@ -537,7 +554,7 @@ export function tick(game: Game): void {
 
 /** Simula um período inteiro de uma vez (aba em segundo plano ou jogo fechado). */
 export function advance(game: Game, seconds: number): { seconds: number; gold: number; stages: number; items: number; shards: number } {
-  const simulated = Math.min(Math.max(0, seconds), BALANCE.offlineCapSeconds);
+  const simulated = Math.min(Math.max(0, seconds), offlineHours(game.save.legacy) * 3600);
   const { gold, maxStage, nextItem, shards } = game.save;
   for (let i = Math.round(simulated / TICK); i > 0; i--) {
     game.events.length = 0;
@@ -565,7 +582,7 @@ function unlockHeroes(game: Game): void {
 function refreshUnit(game: Game, id: HeroId): void {
   const unit = game.battle.heroes.find((u) => u.hero === id);
   if (!unit) return;
-  const { hp, atk, mods, skills, triggers } = deriveHero(id, game.save.levels[id] ?? 1, game.save.talents[id], game.save.gear[id], game.save.party);
+  const { hp, atk, mods, skills, triggers } = heroStats(game.save, id);
   unit.hp *= hp / unit.maxHp;
   unit.maxHp = hp;
   unit.atk = atk;
@@ -582,6 +599,7 @@ export function levelUp(game: Game, id: HeroId, count: number): boolean {
   if (save.gold < cost) return false;
   save.gold -= cost;
   save.levels[id] = level + count;
+  followPlan(save, id);
   refreshUnit(game, id);
   return true;
 }
@@ -597,6 +615,7 @@ export function learnTalent(game: Game, id: HeroId, nodeId: string): boolean {
 /** Devolve todos os pontos, sem custo. */
 export function resetTalents(game: Game, id: HeroId): void {
   delete game.save.talents[id];
+  delete game.save.plan[id];
   refreshUnit(game, id);
 }
 
@@ -668,11 +687,13 @@ export function findItem(save: Save, itemId: number): { item: Item; hero?: HeroI
   return null;
 }
 
+export const upgradePrice = (save: Save, item: Item) => Math.ceil(upgradeCost(item) * upgradeDiscount(save.legacy));
+
 export function upgradeItem(game: Game, itemId: number): boolean {
   const { save } = game;
   const found = findItem(save, itemId);
   if (!found || found.item.plus >= MAX_PLUS) return false;
-  const cost = upgradeCost(found.item);
+  const cost = upgradePrice(save, found.item);
   if (save.shards < cost) return false;
   save.shards -= cost;
   found.item.plus++;
@@ -696,6 +717,61 @@ export function goToStage(game: Game, stage: number): boolean {
   save.stage = stage;
   save.pushing = false;
   startBattle(game);
+  return true;
+}
+
+// ---------- Renascimento ----------
+
+export const canRebirth = (save: Save) => save.maxStage >= REBIRTH_STAGE;
+
+/** Reaprende, na ordem da árvore, o que cabe dos talentos da vida anterior. */
+function followPlan(save: Save, id: HeroId): void {
+  const plan = save.plan[id];
+  if (!plan) return;
+  for (const node of allNodes(id)) while ((save.talents[id]?.[node.id] ?? 0) < (plan[node.id] ?? 0) && !talentBlock(save, id, node.id)) {
+    const talents = (save.talents[id] ??= {});
+    talents[node.id] = (talents[node.id] ?? 0) + 1;
+  }
+}
+
+/** Troca níveis, cinzas, talentos e fase por almas. Retorna as almas ganhas, ou 0 se ainda não pode. */
+export function rebirth(game: Game): number {
+  const { save } = game;
+  if (!canRebirth(save)) return 0;
+  const souls = soulsFor(save.maxStage);
+  save.souls += souls;
+  save.rebirths++;
+  for (const id of HERO_IDS) {
+    const level = save.levels[id];
+    if (level === undefined) continue;
+    save.memories[id] = Math.max(save.memories[id] ?? 1, level);
+    if (save.talents[id]) save.plan[id] = save.talents[id];
+  }
+  Object.assign(save, { gold: 0, stage: 1, maxStage: 1, pushing: true, talents: {} });
+  awaken(game);
+  return souls;
+}
+
+/** Garante o nível mínimo do legado e refaz o combate. */
+function awaken(game: Game): void {
+  const { save } = game;
+  // Antes do primeiro passo da nova vida, todos partem do nível do legado.
+  for (const id of HERO_IDS) if (save.levels[id] !== undefined) {
+    save.levels[id] = startLevel(save.legacy);
+    followPlan(save, id);
+  }
+  startBattle(game);
+}
+
+export function buyLegacy(game: Game, id: LegacyId): boolean {
+  const { save } = game;
+  const owned = save.legacy[id] ?? 0, cost = legacyCost(id, owned);
+  if (owned >= LEGACY[id].max || save.souls < cost) return false;
+  save.souls -= cost;
+  save.legacy[id] = owned + 1;
+  // Vale desde já: quem está abaixo do novo nível inicial é erguido até ele.
+  if (id === 'memory') for (const h of HERO_IDS) if (save.levels[h] !== undefined) save.levels[h] = Math.max(save.levels[h]!, startLevel(save.legacy));
+  for (const h of HERO_IDS) if (save.levels[h] !== undefined) { followPlan(save, h); refreshUnit(game, h); }
   return true;
 }
 

@@ -1,5 +1,6 @@
-import { HERO_IDS, MAX_PARTY, talentPoints, type HeroId } from './data';
-import { allNodes, newSave, spentPoints, type Save, type Talents } from './engine';
+import { HERO_IDS, MAX_PARTY, type HeroId } from './data';
+import { allNodes, newSave, spentPoints, totalPoints, type Save, type Talents } from './engine';
+import { LEGACY, LEGACY_IDS, type Legacy } from './legacy';
 import { BAG_SIZE, LEGENDARY, SLOTS, parseItem, type Item } from './gear';
 
 const KEY = 'gameproject1.save';
@@ -14,16 +15,25 @@ export function parseSave(raw: string): Save | null {
 
     const levels: Save['levels'] = {};
     for (const id of HERO_IDS) if (isCount(data.levels?.[id], 1)) levels[id] = Math.floor(data.levels[id]);
-    const talents: Save['talents'] = {};
-    for (const id of HERO_IDS) {
+    const legacy: Legacy = {};
+    for (const id of LEGACY_IDS) if (isCount(data.legacy?.[id], 1)) legacy[id] = Math.min(Math.floor(data.legacy[id]), LEGACY[id].max);
+    const readTalents = (raw: unknown, id: HeroId): Talents => {
       const clean: Talents = {};
       for (const node of allNodes(id)) {
-        const rank = data.talents?.[id]?.[node.id];
+        const rank = (raw as Talents | undefined)?.[node.id];
         if (isCount(rank, 1)) clean[node.id] = Math.min(Math.floor(rank), node.ranks);
       }
+      return clean;
+    };
+    const talents: Save['talents'] = {}, plan: Save['plan'] = {}, memories: Save['memories'] = {};
+    for (const id of HERO_IDS) {
+      if (levels[id] === undefined) continue;
+      if (isCount(data.memories?.[id], 1)) memories[id] = Math.floor(data.memories[id]);
+      const wish = readTalents(data.plan?.[id], id), clean = readTalents(data.talents?.[id], id);
+      if (spentPoints(wish)) plan[id] = wish;
       // Se a árvore mudou e a conta não fecha mais, os pontos voltam para o jogador.
       const spent = spentPoints(clean);
-      if (spent > 0 && spent <= talentPoints(levels[id] ?? 0)) talents[id] = clean;
+      if (spent > 0 && spent <= totalPoints(levels[id]!, legacy)) talents[id] = clean;
     }
     const seen = new Set<number>();
     const readItem = (raw: unknown): Item | null => {
@@ -48,7 +58,10 @@ export function parseSave(raw: string): Save | null {
       version: 1, gold: data.gold, maxStage, stage: Math.min(Math.floor(data.stage), maxStage),
       pushing: data.pushing !== false, levels, talents, gear, bag,
       shards: isCount(data.shards, 0) ? Math.floor(data.shards) : 0, autoSalvage,
-      nextItem: Math.max(isCount(data.nextItem, 1) ? Math.floor(data.nextItem) : 1, ...[...seen].map((id) => id + 1)), party, lastSeen: isCount(data.lastSeen, 0) ? data.lastSeen : 0,
+      nextItem: Math.max(isCount(data.nextItem, 1) ? Math.floor(data.nextItem) : 1, ...[...seen].map((id) => id + 1)), party,
+      bestStage: Math.max(maxStage, isCount(data.bestStage, 1) ? Math.floor(data.bestStage) : 1), memories, plan,
+      souls: isCount(data.souls, 0) ? Math.floor(data.souls) : 0, legacy, rebirths: isCount(data.rebirths, 0) ? Math.floor(data.rebirths) : 0,
+      lastSeen: isCount(data.lastSeen, 0) ? data.lastSeen : 0,
     };
   } catch {
     return null;

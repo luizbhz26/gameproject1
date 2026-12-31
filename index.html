@@ -18,9 +18,11 @@
     <div id="place"><b id="zone"></b><button id="step" type="button" title="Voltar a uma fase"></button></div>
     <button id="push" type="button"></button>
     <div id="boss" hidden><b id="boss-name"></b><div class="bar"><i id="boss-lag"></i><i id="boss-hp"></i></div></div>
+    <div id="dawn"></div>
     <div id="banner" aria-live="polite"></div>
   </section>
   <section id="party" aria-labelledby="party-title">
+    <button id="open-shrine" type="button" hidden></button>
     <div class="bar-title">
       <h2 id="party-title">Companhia</h2>
       <div id="amount" role="group" aria-label="Níveis por compra">
@@ -35,6 +37,7 @@
 <dialog id="tree" aria-labelledby="tree-name"></dialog>
 <dialog id="gear" aria-labelledby="gear-name"></dialog>
 <dialog id="codex" aria-labelledby="codex-name"></dialog>
+<dialog id="shrine" aria-labelledby="shrine-name"></dialog>
 <dialog id="stages"></dialog>
 <dialog id="note"></dialog>
 <script type="module" src="/src/main.ts"></script>

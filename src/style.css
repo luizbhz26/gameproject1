@@ -153,7 +153,25 @@ h4 { margin: 12px 0 2px; font: 700 16px var(--title); color: var(--ash); }
 #codex .tabs { margin-top: 12px; }
 #codex .tabs + p { margin-top: 12px; }
 
+#open-shrine { width: 100%; margin-bottom: 12px; font-weight: 500; }
+#open-shrine b { color: var(--ash); }
+#dawn { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: #e9dfcf; }
+#dawn.show { animation: dawn 3s ease-out; }
+@keyframes dawn { 0%, 25% { opacity: 1; } 100% { opacity: 0; } }
+.pyre { display: block; width: calc(100% + 36px); margin: -18px -18px 14px; aspect-ratio: 300 / 96; image-rendering: pixelated; }
+#shrine { width: min(820px, calc(100% - 16px)); }
+.rite { display: grid; grid-template-columns: 1fr auto; gap: 16px; align-items: center; background: #100d11; border: 1px solid var(--blood-lit); padding: 14px; margin: 14px 0; color: var(--dim); }
+.rite h3 { color: var(--ink); font-size: 19px; margin-bottom: 4px; }
+.rite b { color: var(--ink); }
+.legacy { list-style: none; padding: 0; margin: 10px 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.legacy li { background: #100d11; border: 1px solid var(--line); padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 4px; }
+.legacy li.owned { border-color: #6b5a49; }
+.legacy h4 { margin: 0; display: flex; justify-content: space-between; }
+.legacy h4 span { color: var(--dim); }
+.legacy button { margin-top: auto; }
+
 @media (max-width: 680px) {
+  .legacy, .rite { grid-template-columns: 1fr; }
   header, footer { padding-inline: 12px; }
   .purse span { display: none; }
   main { padding-inline: 0; }

@@ -410,5 +410,4 @@ export const BALANCE = {
   /** Pausa após o combate, antes de o grupo seguir viagem. */
   pauseSeconds: { victory: 0.7, defeat: 2.4 },
   marchSeconds: 2,
-  offlineCapSeconds: 8 * 3600,
 };

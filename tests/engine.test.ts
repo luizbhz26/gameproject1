@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { BALANCE, ELITES, ENEMIES, HEROES, HERO_IDS, ZONES, type EnemyId, type HeroId, type Trigger } from '../src/data';
 import {
-  advance, allNodes, chosenPath, createGame, deriveHero, learnTalent, resetTalents, talentBlock, equip, equipBest, goToStage, eliteChance, enemyPower, salvage, unequip, upgradeItem, isBossStage, levelCost, levelUp, maxAffordable, newSave, setPushing, tick, toggleParty, zoneOf,
+  advance, allNodes, buyLegacy, canRebirth, freePoints, heroStats, rebirth, chosenPath, createGame, deriveHero, learnTalent, resetTalents, talentBlock, equip, equipBest, goToStage, eliteChance, enemyPower, salvage, unequip, upgradeItem, isBossStage, levelCost, levelUp, maxAffordable, newSave, setPushing, tick, toggleParty, zoneOf,
 } from '../src/engine';
 import { BAG_SIZE, LEGENDARY, itemScore, makeItem, rollItem, salvageValue, upgradeCost, type Item } from '../src/gear';
+import { LEGACY, LEGACY_IDS, REBIRTH_STAGE, legacyCost, nextSoulStage, soulsFor, type LegacyId } from '../src/legacy';
 import { BONDS, BOSS_STORIES, CHAPTER_LEVELS, ENEMY_STORIES, HERO_STORIES, activeBonds, firstSeen } from '../src/lore';
 import { describeSkill, describeTrigger } from '../src/describe';
 import { parseSave } from '../src/save';
@@ -240,8 +241,8 @@ describe('equipamentos', () => {
     const bad = { ...game.save, bag: [{ ...game.save.bag[0], rarity: 9 }, { ...game.save.bag[0], mods: { crit: 99 } }, game.save.bag[0], null] };
     const read = parseSave(JSON.stringify(bad))!;
     expect(read.bag).toHaveLength(1);
-    const { gear, bag, shards, autoSalvage, nextItem, ...old } = newSave(5);
-    void [gear, bag, shards, autoSalvage, nextItem];
+    const { gear, bag, shards, autoSalvage, nextItem, bestStage, memories, plan, souls, legacy, rebirths, ...old } = newSave(5);
+    void [gear, bag, shards, autoSalvage, nextItem, bestStage, memories, plan, souls, legacy, rebirths];
     expect(parseSave(JSON.stringify(old))).toEqual(newSave(5));
   });
 });
@@ -344,6 +345,109 @@ describe('dificuldade gradual', () => {
   });
 });
 
+describe('renascimento', () => {
+  const veteran = (stage = 45) => createGame({
+    ...newSave(), gold: 999, stage, maxStage: stage, bestStage: stage, shards: 7, bag: [makeItem(4, 40, 1, seeded())], nextItem: 2,
+    levels: { knight: 60, priestess: 60, pyromancer: 60 }, talents: { knight: { t1: 5, t2: 1, t3: 5, b1: 1, b2: 3 } },
+  }, seeded());
+
+  it('só depois de Azgaroth, e rende mais quanto mais longe', () => {
+    const early = veteran(REBIRTH_STAGE - 1);
+    expect(canRebirth(early.save)).toBe(false);
+    expect(rebirth(early)).toBe(0);
+    expect(early.save.levels.knight).toBe(60);
+    for (let s = REBIRTH_STAGE; s < 150; s++) {
+      expect(soulsFor(s + 1)).toBeGreaterThanOrEqual(soulsFor(s));
+      expect(soulsFor(nextSoulStage(s))).toBeGreaterThan(soulsFor(s));
+    }
+  });
+
+  it('zera a jornada e guarda o que é permanente', () => {
+    const game = veteran();
+    const gained = rebirth(game);
+    expect(gained).toBe(soulsFor(45));
+    expect(game.save).toMatchObject({ gold: 0, stage: 1, maxStage: 1, bestStage: 45, souls: gained, rebirths: 1, shards: 7, pushing: true, talents: {} });
+    expect(new Set(Object.values(game.save.levels))).toEqual(new Set([1]));
+    expect(game.save.levels.necromancer).toBe(1);
+    expect(game.save.memories.knight).toBe(60);
+    expect(game.save.bag).toHaveLength(1);
+    expect(game.battle.heroes[0].maxHp).toBeCloseTo(heroStats(game.save, 'knight').hp);
+    expect(parseSave(JSON.stringify(game.save))).toEqual(game.save);
+  });
+
+  it('reaprende os talentos antigos sozinho, até o jogador mudar de ideia', () => {
+    const game = veteran();
+    const before = structuredClone(game.save.talents.knight);
+    rebirth(game);
+    game.save.gold = 1e9;
+    levelUp(game, 'knight', 9);
+    expect(game.save.talents.knight).toEqual({ t1: 5 });
+    levelUp(game, 'knight', 50);
+    expect(game.save.talents.knight).toEqual(before);
+    resetTalents(game, 'knight');
+    levelUp(game, 'knight', 2);
+    expect(game.save.talents.knight).toBeUndefined();
+  });
+
+  it('o legado cobra almas, respeita o máximo e fortalece', () => {
+    const game = veteran();
+    expect(buyLegacy(game, 'blade')).toBe(false);
+    game.save.souls = 1e6;
+    const { atk, hp } = heroStats(game.save, 'knight'), points = freePoints(game.save, 'knight');
+    for (const id of LEGACY_IDS) {
+      const had = game.save.souls;
+      expect(buyLegacy(game, id)).toBe(true);
+      expect(had - game.save.souls).toBe(legacyCost(id, 0));
+      expect(LEGACY[id].effect(1)).not.toMatch(/undefined|NaN/);
+    }
+    expect(heroStats(game.save, 'knight').atk / atk).toBeCloseTo(1.15);
+    expect(heroStats(game.save, 'knight').hp / hp).toBeCloseTo(1.15);
+    expect(freePoints(game.save, 'knight')).toBe(points + 1);
+    while (buyLegacy(game, 'vigil'));
+    expect(game.save.legacy.vigil).toBe(LEGACY.vigil.max);
+    expect(advance(game, 1e6).seconds).toBe(16 * 3600);
+    game.save.levels.knight = 1;
+    buyLegacy(game, 'memory');
+    expect(game.save.levels.knight).toBe(11);
+  });
+
+  it('cada vida vai mais longe que a anterior', () => {
+    const game = createGame(newSave(), seeded(11));
+    const lives: { best: number; minutes: number; souls: number; to41: number }[] = [];
+    let since = 0, best = 0, stuck = 0, to41 = 0;
+    for (let minute = 1; minute <= 12 * 60 && lives.length < 5; minute++) {
+      for (let i = 0; i < 4; i++) {
+        advance(game, 15);
+        for (;;) {
+          const id = [...game.save.party].sort((a, b) => game.save.levels[a]! - game.save.levels[b]!)[0];
+          if (!levelUp(game, id, 1)) break;
+        }
+      }
+      spendAll(game, 1);
+      for (const id of game.save.party) equipBest(game, id);
+      salvage(game, () => true);
+      for (;;) { const worn = game.save.party.flatMap((id) => Object.values(game.save.gear[id] ?? {})).sort((a, b) => a.plus - b.plus); if (!worn.some((i) => upgradeItem(game, i.id))) break; }
+      if (!game.save.pushing) setPushing(game, true);
+      if (game.save.maxStage > best) { best = game.save.maxStage; stuck = 0; } else stuck++;
+      if (!to41 && best >= 41) to41 = minute - since;
+      if (canRebirth(game.save) && stuck >= 12) {
+        const souls = rebirth(game);
+        lives.push({ best, minutes: minute - since, souls, to41 });
+        const wish: LegacyId[] = ['blade', 'flesh', 'ember', 'blade', 'flesh', 'memory', 'oath'];
+        for (let i = 0, misses = 0; misses < wish.length; i++) misses = buyLegacy(game, wish[i % wish.length]) ? 0 : misses + 1;
+        since = minute; best = 0; stuck = 0; to41 = 0;
+      }
+    }
+    if (process.env.PACE) process.stderr.write(lives.map((l) => JSON.stringify(l)).join('\n') + '\n');
+    expect(lives.length).toBeGreaterThanOrEqual(3);
+    for (let i = 1; i < lives.length; i++) {
+      expect(lives[i].best).toBeGreaterThanOrEqual(lives[i - 1].best);
+      expect(lives[i].to41).toBeLessThan(lives[i - 1].to41);
+    }
+    expect(lives.at(-1)!.best).toBeGreaterThan(lives[0].best + 5);
+  }, 30_000);
+});
+
 describe('histórias e elos', () => {
   it('todo personagem tem história', () => {
     for (const id of HERO_IDS) expect(HERO_STORIES[id].chapters).toHaveLength(CHAPTER_LEVELS.length);
@@ -364,7 +468,7 @@ describe('offline e save', () => {
     const game = createGame({ ...newSave(), pushing: false }, seeded());
     expect(advance(game, -500)).toEqual({ seconds: 0, gold: 0, stages: 0, items: 0, shards: 0 });
     const result = advance(game, 1e9);
-    expect(result.seconds).toBe(BALANCE.offlineCapSeconds);
+    expect(result.seconds).toBe(8 * 3600);
     expect(result.gold).toBeGreaterThan(0);
   });
 

@@ -4,16 +4,18 @@ import { heroLook, lookKey } from './art/dress';
 import { drawPortrait } from './art/portrait';
 import { portraitScene } from './art/scenery';
 import { DANGERS, openCodex } from './codex';
-import { BALANCE, HEROES, HERO_IDS, MAX_PARTY, STAGES_PER_ZONE, type HeroId } from './data';
+import { HEROES, HERO_IDS, MAX_PARTY, STAGES_PER_ZONE, type HeroId } from './data';
 import {
-  TICK, advance, className, createGame, deriveHero, freePoints, levelCost, levelUp, maxAffordable, newSave, setPushing, tick, toggleParty, zoneOf,
+  TICK, advance, className, createGame, heroStats, freePoints, levelCost, levelUp, maxAffordable, newSave, rebirth, setPushing, tick, toggleParty, zoneOf,
   type Battle, type Game, type GameEvent,
 } from './engine';
 import { describeMods } from './describe';
 import { compact, duration } from './format';
 import { LEGENDARY, RARITIES, SLOTS, SLOT_NAMES, itemName } from './gear';
+import { REBIRTH_STAGE, soulsFor } from './legacy';
 import { activeBonds } from './lore';
 import { loadSave, storeSave } from './save';
+import { openShrine, shrineCall, souls } from './shrine';
 import { openTree } from './tree';
 import { Stage } from './view/stage';
 
@@ -125,6 +127,13 @@ function refresh() {
   setText($('gold'), compact(save.gold));
   stage?.restyle();
   refreshArsenal(game);
+  const call = shrineCall(game), shrine = $('open-shrine');
+  if (shrine.dataset.v !== call) {
+    shrine.dataset.v = call;
+    shrine.hidden = !call;
+    shrine.innerHTML = call;
+    shrine.classList.toggle('go', save.maxStage >= REBIRTH_STAGE);
+  }
   const bonds = activeBonds(save.party), bondKey = bonds.map((b) => b.name).join();
   if ($('bonds').dataset.v !== bondKey) {
     $('bonds').dataset.v = bondKey;
@@ -143,7 +152,7 @@ function refresh() {
     card.root.querySelector<HTMLButtonElement>('.face')!.disabled = locked;
     if (locked) { card.set('stats', ''); continue; }
     drawSlots(card, id);
-    const { hp, atk } = deriveHero(id, level, save.talents[id], save.gear[id], save.party);
+    const { hp, atk } = heroStats(save, id);
     card.set('stats', `Vida ${compact(hp)} · Ataque ${compact(atk)}`);
     const { count, cost } = purchase(id);
     card.set('up', count > 1 ? `Subir ${count} níveis` : 'Subir nível');
@@ -181,6 +190,7 @@ let pendingTime = 0;
 let shownBattle: Battle | null = null;
 let shownPhase: Battle['phase'] | null = null;
 let shownZone = '';
+let bellRung = game.save.maxStage >= REBIRTH_STAGE;
 let shownDanger: (typeof DANGERS)[number] | null = null;
 
 function announce(events: GameEvent[]) {
@@ -193,8 +203,9 @@ function announce(events: GameEvent[]) {
     const { zone } = zoneOf(game.save.stage);
     if (zone.name !== shownZone) banner((shownZone = zone.name));
     // Avisa uma única vez, ao pisar na fase pela primeira vez.
-    const danger = game.save.pushing && game.save.stage === game.save.maxStage && battle.phase === 'march' && DANGERS.find((d) => d.stage === game.save.stage);
+    const danger = game.save.pushing && game.save.stage === game.save.bestStage && battle.phase === 'march' && DANGERS.find((d) => d.stage === game.save.stage);
     if (danger && danger !== shownDanger) { shownDanger = danger; banner(danger.title, danger.text); }
+    if (game.save.stage === REBIRTH_STAGE && !bellRung) { bellRung = true; banner('O sino toca', 'O grupo já pode renascer e guardar o que aprendeu.'); }
   }
   if (battle.phase !== shownPhase) {
     shownPhase = battle.phase;
@@ -230,7 +241,7 @@ function catchUp(seconds: number) {
   const result = advance(game, seconds);
   refresh();
   if (seconds < 60) return;
-  const capped = seconds > BALANCE.offlineCapSeconds ? ` (o limite é ${duration(BALANCE.offlineCapSeconds)})` : '';
+  const capped = seconds > result.seconds + 60 ? ` (o limite é ${duration(result.seconds)})` : '';
   note('Enquanto você descansava', `O grupo lutou por ${duration(result.seconds)}${capped} e juntou <b>${compact(result.gold)} cinzas</b>${result.stages ? `, avançando ${result.stages} ${result.stages === 1 ? 'fase' : 'fases'}` : ''}.${result.items ? ` Encontrou ${result.items} ${result.items === 1 ? 'item' : 'itens'}${result.shards ? ` e guardou ${compact(result.shards)} fragmentos dos que não couberam` : ''}.` : ''}`, [['Seguir viagem', () => {}]]);
 }
 
@@ -247,15 +258,42 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#amount button')) 
 }
 document.querySelector<HTMLButtonElement>('#amount button')!.click();
 
+function askRebirth() {
+  note('Renascer?', `Fase, níveis, cinzas e talentos voltam ao começo. Você ganha <b>${souls(soulsFor(game.save.maxStage))}</b> para melhorias permanentes.`, [
+    ['Ainda não', null],
+    ['Renascer', () => {
+      if (!rebirth(game)) return;
+      bellRung = false;
+      shownBattle = game.battle;
+      shownPhase = game.battle.phase;
+      shownZone = zoneOf(1).zone.name;
+      banners.length = 0;
+      const dawn = $('dawn');
+      dawn.className = '';
+      void dawn.offsetWidth;
+      dawn.className = 'show';
+      banner('Vhar recomeça', `Vida ${game.save.rebirths + 1}. O fogo lembra.`);
+      save();
+      refresh();
+      // Deixa ver o amanhecer antes de oferecer o Legado.
+      $<HTMLDialogElement>('shrine').close();
+      setTimeout(() => { if (!document.querySelector('dialog[open]')) visitShrine(); }, 3200);
+    }],
+  ]);
+}
+const visitShrine = () => openShrine(game, () => { save(); refresh(); }, askRebirth);
+
+$('open-shrine').onclick = visitShrine;
 $('open-codex').onclick = () => openCodex(game);
 $('step').onclick = () => openStages(game, () => { save(); refresh(); });
 $('push').onclick = () => { setPushing(game, !game.save.pushing); refresh(); };
-$('reset').onclick = () => note('Recomeçar do zero?', 'Todos os níveis, talentos, equipamentos e cinzas serão apagados. Não há como desfazer.', [
+$('reset').onclick = () => note('Recomeçar do zero?', 'Todos os níveis, talentos, equipamentos, cinzas e o Legado serão apagados. Não há como desfazer.', [
   ['Manter progresso', null],
   ['Apagar tudo', () => {
     const fresh = createGame(newSave(Date.now()));
     Object.assign(game, { save: fresh.save, battle: fresh.battle, events: [] });
     shownZone = '';
+    bellRung = false;
     save();
     refresh();
   }],

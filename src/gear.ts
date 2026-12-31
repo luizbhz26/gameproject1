@@ -126,9 +126,9 @@ export const DROPS: Record<DropKind, { chance: number; weights: number[] }> = {
   firstBoss: { chance: 1, weights: [0, 0, 70, 24, 6] },
 };
 
-export function rollItem(kind: DropKind, stage: number, id: number, rng: () => number): Item | null {
+export function rollItem(kind: DropKind, stage: number, id: number, rng: () => number, luck = 1): Item | null {
   const { chance, weights } = DROPS[kind];
-  if (rng() >= chance) return null;
+  if (rng() >= chance * luck) return null;
   let roll = rng() * weights.reduce((a, b) => a + b, 0);
   let rarity = weights.findIndex((w) => (roll -= w) < 0);
   if (rarity < 0) rarity = weights.length - 1;

@@ -18,7 +18,7 @@ const skillLine = (s: Skill) => `<li><b>${s.name}</b>: ${describeSkill(s, true)}
 function entries(game: Game, tab: Tab): Entry[] {
   const { save } = game;
   if (tab === 'heroes') return HERO_IDS.map((id) => {
-    const def = HEROES[id], story = HERO_STORIES[id], level = save.levels[id];
+    const def = HEROES[id], story = HERO_STORIES[id], level = save.levels[id] && Math.max(save.levels[id], save.memories[id] ?? 0);
     return {
       id, name: def.name, known: level !== undefined, hint: `Alcance a fase ${def.unlockStage} para encontrar.`, look: () => heroLook(save, id),
       body: () => `<p class="kind">${className(id, save.talents[id])} · ${story.origin}</p><h4>${story.title}</h4><p class="lore">${def.lore}</p>
@@ -36,17 +36,17 @@ function entries(game: Game, tab: Tab): Entry[] {
     const def = ENEMIES[id], stage = firstSeen(id), zone = ZONES[Math.floor((stage - 1) / STAGES_PER_ZONE)];
     const cycle2 = ZONES.length * STAGES_PER_ZONE + 1;
     return {
-      id, name: def.name, known: save.maxStage >= stage, hint: `Vive em ${zone.name}, a partir da fase ${stage}.`, look: () => lookFor(id),
+      id, name: def.name, known: save.bestStage >= stage, hint: `Vive em ${zone.name}, a partir da fase ${stage}.`, look: () => lookFor(id),
       body: () => `<p class="kind">${zone.name}${zone.heavy === id ? ' · inimigo pesado' : ''}</p><p>${ENEMY_STORIES[id]}</p>
-        <ul class="skills">${def.skill ? skillLine(def.skill) : ''}${def.veteran ? (save.maxStage >= cycle2 ? skillLine(def.veteran) : '<li>Aprenderá algo novo no segundo ciclo.</li>') : ''}</ul>`,
+        <ul class="skills">${def.skill ? skillLine(def.skill) : ''}${def.veteran ? (save.bestStage >= cycle2 ? skillLine(def.veteran) : '<li>Aprenderá algo novo no segundo ciclo.</li>') : ''}</ul>`,
     };
   });
   return ZONES.map(({ boss, name }, i) => {
     const stage = (i + 1) * STAGES_PER_ZONE, [before, after] = BOSS_STORIES[boss.sprite];
     return {
-      id: boss.sprite, name: boss.name, known: save.maxStage >= stage, hint: `Espera no fim de ${name}, na fase ${stage}.`, look: () => lookFor(boss.sprite),
+      id: boss.sprite, name: boss.name, known: save.bestStage >= stage, hint: `Espera no fim de ${name}, na fase ${stage}.`, look: () => lookFor(boss.sprite),
       body: () => `<p class="kind">${name} · fase ${stage}</p><p>${before}</p>
-        ${save.maxStage > stage ? `<section><h4>Depois da queda</h4><p>${after}</p></section>` : '<section class="sealed"><h4>Memória selada</h4><p>Derrote este chefe para saber o resto.</p></section>'}
+        ${save.bestStage > stage ? `<section><h4>Depois da queda</h4><p>${after}</p></section>` : '<section class="sealed"><h4>Memória selada</h4><p>Derrote este chefe para saber o resto.</p></section>'}
         <ul class="skills">${boss.skills.map(skillLine).join('')}<li><b>${boss.wrath.name}</b> (segunda fase, a partir da fase ${BALANCE.wrathStage}). ${describeTrigger(boss.wrath, true)}</li></ul>`,
     };
   });
@@ -68,7 +68,7 @@ export function openCodex(game: Game, hero?: HeroId) {
   let picked: string = hero ?? game.save.party[0];
 
   function dangers(): string {
-    const { maxStage } = game.save;
+    const { bestStage: maxStage } = game.save;
     return `<p>Os inimigos ficam mais fortes a cada fase, e a subida é um pouco mais íngreme a cada zona. Além disso, novos perigos surgem pelo caminho.</p>
       <ul class="dangers">${DANGERS.map((d) => `<li class="${maxStage >= d.stage ? 'met' : ''}"><b>Fase ${d.stage}</b><div><h4>${d.title}</h4><p>${d.text}</p></div></li>`).join('')}</ul>
       ${maxStage >= BALANCE.eliteStage ? `<h3>Dons dos elites</h3><ul class="skills">${Object.values(ELITES).map((e) => `<li><b style="color:#${e.color.toString(16).padStart(6, '0')}">${e.name}</b>: ${e.text}</li>`).join('')}</ul>` : ''}`;

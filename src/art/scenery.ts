@@ -146,7 +146,7 @@ function relics(p: Pix, tone: Tone, spots: number[], rng: Rng) {
 }
 
 /** Fogueira com a espada em espiral. */
-function bonfire(p: Pix, x: number, y: number, tone: Tone, c: Palette) {
+export function bonfire(p: Pix, x: number, y: number, tone: Tone, c: Palette) {
   for (let i = -17; i <= 17; i++) { const h = Math.sqrt(1 - (i / 18) ** 2) * 6 + hash(i, 4) * 2; for (let j = 0; j < h; j++) p.set(x + i, y - j, hash(i, j) < 0.12 ? c.fire[3] : at(tone, 0.2 + j / h * 0.5 + (hash(i, j + 9) - 0.5) * 0.2)); }
   for (const [a, b, r] of [[-13, 3, 0.4], [9, 4, -0.5], [-4, 5, 0.1], [13, 2, 0.2]]) { p.line(x + a, y - b, x + a + 6, y - b - r * 5, 0xc8bca0); p.set(x + a, y - b - 1, 0xe8dcc0); }
   p.disc(x - 9, y - 7, 2.4, 0xb8ac90); p.set(x - 10, y - 7, 0x201818); p.set(x - 8, y - 7, 0x201818);
