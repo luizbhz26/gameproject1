@@ -1,7 +1,7 @@
 // Palco em PixiJS: mostra a simulação, mas nunca a altera.
 import { Application, BitmapText, Container, Sprite, Texture, TilingSprite } from 'pixi.js';
 import 'pixi.js/unsafe-eval';
-import { GROUND_Y, VIEW_H, VIEW_W, buildScene, type Layer, type Scene } from '../art/scenery';
+import { GROUND_Y, TILE, VIEW_H, VIEW_W, buildScene, type Layer, type Scene } from '../art/scenery';
 import { deathOf, leaps, movesOf, stabs, type Death, type Gesture } from '../art/moves';
 import { heroLook, itemColor, lookKey } from '../art/dress';
 import { vary } from '../art/variants';
@@ -20,6 +20,7 @@ import { AuraFilter, Ink } from './ink';
 import { TEXT, installLetters, letters } from './letters';
 import { FigureLight, FinishFilter } from './light';
 import { FogFilter, RainFilter } from './shaders';
+import { WaterFilter } from './water';
 import { makeTextures, pixelTexture, type Textures } from './textures';
 
 const HERO_SLOTS: [number, number][] = [[178, 18], [139, 30], [101, 15], [64, 26]];
@@ -90,7 +91,7 @@ class Actor implements Caster {
 
   styled = '';
 
-  constructor(public unit: Unit, look: Look, readonly key: string, tex: Textures, halo: Texture, flares: Container) {
+  constructor(public unit: Unit, look: Look, readonly key: string, tex: Textures, halo: Texture, flares: Container, mirrors: Container) {
     this.facing = unit.side === 'hero' ? 1 : -1;
     this.figure = new Figure(look, this.facing < 0);
     this.texture = pixelTexture(this.figure.draw(REST));
@@ -98,7 +99,6 @@ class Actor implements Caster {
     this.shadow.setSize(44 * look.scale * (look.kind === 'beast' ? 1.25 : 1), 9 * look.scale);
     this.mirror = this.copy();
     this.mirror.scale.y = -0.55;
-    this.mirror.alpha = 0.13;
     this.echoes = [this.copy(), this.copy()];
     this.body = this.copy();
     this.flash = this.copy();
@@ -106,8 +106,9 @@ class Actor implements Caster {
     this.glow = new Sprite({ texture: halo, anchor: 0.5, tint: look.glow, blendMode: 'add' });
     this.thrown = this.copy();
     this.thrown.tint = 0x05040a;
-    this.root.addChild(this.shadow, this.thrown, this.mirror, ...this.echoes, this.body, this.flash);
+    this.root.addChild(this.shadow, this.thrown, ...this.echoes, this.body, this.flash);
     flares.addChild(this.glow);
+    mirrors.addChild(this.mirror);
     if (unit.elite) {
       const { name, color } = ELITES[unit.elite];
       this.addHalo(color);
@@ -186,7 +187,7 @@ class Actor implements Caster {
   }
 
   /** `redraw` falso só move o ator, sem refazer a pose. */
-  update(dt: number, time: number, scene: Scene, redraw: boolean, fx: Effects, volume: boolean, sunX: number) {
+  update(dt: number, time: number, scene: Scene, redraw: boolean, fx: Effects, volume: boolean, sunX: number, wet = false) {
     this.figure.rim = scene.light.color;
     if (this.attack >= 0) { this.attack += dt / ATTACK_TIME; if (this.attack >= 1) this.attack = -1; }
     if (this.cast >= 0) { this.cast += dt / CAST_TIME; if (this.cast >= 1) this.cast = -1; }
@@ -213,7 +214,8 @@ class Actor implements Caster {
     // No ar, o corpo sobe e a sombra fica, menor e mais fraca.
     const air = snap(this.air), high = 1 / (1 + air / 60);
     this.body.y = this.flash.y = -air;
-    this.mirror.y = air * 0.55;
+    this.mirror.position.set(this.root.x, this.root.y + air * 0.55);
+    this.mirror.visible = this.root.visible;
     if (this.halo) this.halo.sprite.y = -air;
     this.body.tint = scene.tint;
     // O mesmo recorte serve ao clarão do golpe e à luz das magias próximas.
@@ -234,7 +236,7 @@ class Actor implements Caster {
     this.thrown.skew.x = lean;
     this.thrown.scale.y = -0.42 / Math.cos(lean);
     this.thrown.position.set(Math.tan(lean) * 0.42 * air, 0.42 * air);
-    this.thrown.alpha = high * (0.3 + 0.45 * scene.light.strength) * (1 - this.dissolve);
+    this.thrown.alpha = (wet ? 0.4 : 1) * high * (0.3 + 0.45 * scene.light.strength) * (1 - this.dissolve);
 
     // Rastros do avanço
     this.echoes.forEach((e, i) => {
@@ -295,6 +297,7 @@ class Actor implements Caster {
   destroy() {
     this.root.destroy({ children: true });
     this.glow.destroy();
+    this.mirror.destroy();
     this.halo?.filter.destroy();
     this.label?.destroy();
     this.texture.destroy(true);
@@ -323,6 +326,11 @@ export class Stage {
   private readonly rain = new RainFilter();
   /** Clarões das armas: somam luz por cima das figuras, fora do volume delas. */
   private readonly flares = new Container();
+  private readonly water = new WaterFilter();
+  /** Reflexos dos personagens: soltos no chão seco, ou entregues à água, que os ondula. */
+  private readonly mirrors = new Container();
+  /** Onde há água nesta cena, um byte por pixel. */
+  private wet?: Uint8ClampedArray;
   private readonly calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   private readonly ambience = new Ambience(this.tex, this.calm);
   private readonly layerTextures = new Map<HTMLCanvasElement, Texture>();
@@ -377,6 +385,7 @@ export class Stage {
     for (const s of [this.shade, this.glare]) { s.position.set(-40, -40); s.setSize(VIEW_W + 80, VIEW_H + 80); }
     this.camera.addChild(this.backdrop, this.shade, this.fx.back, this.actorsLayer, this.flares, this.fx.front, this.foreground, this.glare);
     world.addChild(this.camera);
+    this.backdrop.filterArea = app.screen;
     world.filters = [this.grade];
     world.filterArea = app.screen;
     this.applyQuality(2);
@@ -414,6 +423,7 @@ export class Stage {
     this.sceneId = `${id}${cycle}`;
     this.ambience.detach();
     for (const c of [this.backdrop, this.foreground]) for (const child of c.removeChildren()) child.destroy({ children: true });
+    this.water.fill(Texture.EMPTY);
     for (const t of this.layerTextures.values()) t.destroy(true);
     this.layerTextures.clear();
     const scene = this.scene = buildScene(id, cycle);
@@ -475,6 +485,16 @@ export class Stage {
     this.figures.u.uShade.set(rgb(scene.grade.shadow));
     this.grade.u.uWet = WET[id];
     scene.front.forEach((l) => add(l, true));
+    this.wet = undefined;
+    if (scene.water) {
+      const { mask, deep, wave, stretch } = scene.water;
+      this.water.fill(this.layerTexture(mask));
+      Object.assign(this.water.u, { uWave: wave, uStretch: stretch });
+      this.water.u.uDeep.set(rgb(deep));
+      this.water.u.uLight.set(rgb(scene.light.color));
+      if (wave > 0) this.wet = mask.getContext('2d')!.getImageData(0, 0, mask.width, mask.height).data;
+    }
+    this.layWater();
 
     for (const p of this.particles) if (p.depth >= 0) p.life = 0;
     for (let i = 0; i < 70; i++) this.ambient(true);
@@ -522,6 +542,49 @@ export class Stage {
     this.camera.pivot.set(VIEW_W / 2, GROUND_Y);
     this.camera.scale.set(this.zoom);
     this.camera.position.set(VIEW_W / 2 + snap(rand(-quake, quake)), GROUND_Y + 1 + snap(rand(-quake, quake) * 0.6));
+  }
+
+  /** Com água na cena os reflexos passam por ela; sem água, ou no modo leve, são só um espelho fraco no chão. */
+  private layWater() {
+    const on = this.quality > 0 && !!this.scene?.water, { mirrors } = this;
+    this.backdrop.filters = on ? [this.water] : [];
+    mirrors.alpha = on ? 1 : 0.13;
+    if (on) mirrors.removeFromParent(); else this.camera.addChildAt(mirrors, this.camera.getChildIndex(this.actorsLayer));
+  }
+
+  private get groundOffset() { return 20 - this.layers.find((l) => l.layer.depth === 1)!.sprite.tilePosition.x; }
+
+  private isWet(x: number, y: number) {
+    const { wet } = this, row = Math.round(y) - GROUND_Y;
+    if (!wet || row < 0 || row >= VIEW_H - GROUND_Y) return false;
+    const col = ((Math.round(x + this.groundOffset) % TILE) + TILE) % TILE;
+    return wet[(row * TILE + col) * 4] > 30;
+  }
+
+  /** Um pé, um corpo ou um pingo na água: anel, e gotas quando o choque é forte. */
+  private splash(x: number, y: number, power: number) {
+    if (!this.quality || !this.isWet(x, y)) return;
+    this.water.ring(x, y, Math.min(1, power));
+    const drop = this.scene.light.color;
+    for (let i = Math.round(power * 7 - 2); i > 0; i--) this.spawn({ x: x + rand(-5, 5) * power, y: y - 1, vx: rand(-26, 26) * power, vy: rand(-62, -24) * Math.min(1.5, power), gravity: 190, floor: y + 2, life: rand(0.25, 0.55), size: 1 }, drop);
+  }
+
+  private flowWater(dt: number, moved: number, pace: number) {
+    const { water, camera, scene } = this;
+    if (!this.backdrop.filters?.length) return;
+    if (!this.calm) {
+      for (const a of this.actors) {
+        if (a.dissolve > 0.3 || a.look.floats || a.air > 3) continue;
+        // Andando, cada passo marca; parado, o peso ainda mexe a água de leve.
+        const walking = a.unit.side === 'hero' ? pace : 0;
+        if (Math.random() < dt * (walking > 0.15 ? 3.2 : 0.35)) this.splash(a.x + rand(-7, 7) * a.size, a.y + rand(-1, 2), walking > 0.15 ? 0.7 * a.size : 0.4);
+      }
+      if (scene.water!.rain && Math.random() < dt * 5) this.splash(rand(0, VIEW_W), rand(GROUND_Y + 4, VIEW_H), 0.4);
+    }
+    water.flow(dt, moved);
+    Object.assign(water.u, { uTime: this.calm ? 0 : this.time % 1000, uScroll: this.groundOffset, uSunX: this.sun.x });
+    water.u.uCam.set([camera.x, camera.y, camera.scale.x]);
+    this.app.renderer.render({ container: this.mirrors, target: water.figures, clear: true, clearColor: [0, 0, 0, 0] });
   }
 
   /** Empurrões da ação somados à câmera do cenário. */
@@ -697,7 +760,7 @@ export class Stage {
       this.cue(actor.blow, target.x, force, rate);
       fx.hit(actor.blow, ...at(), dir, actor.palette, Math.max(actor.size, target.size * 0.9));
       if (target.look.armor === 'flesh' || target.look.kind === 'beast' || target.unit.hero) fx.bleed(...at(), target.y, dir, 5);
-      if (actor.leaping) { fx.thud(actor.x + dir * 14, actor.y, actor.size); this.shake = Math.max(this.shake, boss ? 4 : 1); if (boss) { this.cue('quake', actor.x, 0.8); fx.decal('crack', target.x, target.y, 0.9, 6, 0.7); } }
+      if (actor.leaping) { fx.thud(actor.x + dir * 14, actor.y, actor.size); this.splash(actor.x + dir * 14, actor.y, actor.size); this.shake = Math.max(this.shake, boss ? 4 : 1); if (boss) { this.cue('quake', actor.x, 0.8); fx.decal('crack', target.x, target.y, 0.9, 6, 0.7); } }
       if (actor.unit.boss) this.shake = Math.max(this.shake, 2.4);
     });
   }
@@ -841,6 +904,7 @@ export class Stage {
       this.cue(({ throne: 'heave', mire: 'hitPoison', descent: 'hitHoly', meteor: 'hitFire', blizzard: 'hitFrost', pounce: 'heavy', assemble: 'hitBone', kindle: 'hitFire' } as const)[act.kind], boss.x, 1, 0.7);
       if (act.kind === 'meteor') this.cue('downfall', boss.x, 0.7);
       fx.landing(act.kind, boss, pal);
+      for (const side of [-24, 0, 24]) this.splash(boss.x + side, boss.y, 1.5);
     }
     if (passed(act.roar)) {
       this.arrived = true;
@@ -882,7 +946,7 @@ export class Stage {
         actor.unit = unit;
         actor.dash += actor.homeX - x; // desliza até a nova posição
       } else {
-        actor = new Actor(unit, look, key, this.tex, this.fx.halo, this.flares);
+        actor = new Actor(unit, look, key, this.tex, this.fx.halo, this.flares, this.mirrors);
         if (unit.side === 'hero' && !first) actor.dissolve = 1;
         this.actorsLayer.addChild(actor.root);
         if (actor.label) this.texts.addChild(actor.label);
@@ -968,7 +1032,7 @@ export class Stage {
       if (dead) this.shed(a, dt);
       if (unit.boss) a.homeX = slot + ahead + this.entrance(a, dt);
       else if (unit.side === 'enemy') a.homeX = slot + ahead;
-      a.update(dt, this.time, this.scene, (this.frame + i) % every === 0, fx, this.quality > 0, this.sun.x);
+      a.update(dt, this.time, this.scene, (this.frame + i) % every === 0, fx, this.quality > 0, this.sun.x, this.quality > 0 && this.isWet(a.x, a.y + 6));
       a.homeX = slot;
       if (a.pending <= 0) a.bar = unit.hp / unit.maxHp;
       a.shownHp = Math.max(a.bar, a.shownHp + (a.bar - a.shownHp) * Math.min(1, dt * 4));
@@ -987,6 +1051,7 @@ export class Stage {
       return false;
     });
 
+    this.flowWater(dt, moved, pace);
     this.shine();
     this.measure(real);
     fx.flush(this.app.renderer);
@@ -1046,6 +1111,7 @@ export class Stage {
     this.grade.u.uGlow = quality ? 1 : 0;
     if (!quality) this.grade.u.uShaft = 0;
     this.actorsLayer.filters = quality ? [this.figures] : [];
+    this.layWater();
     if (this.shower && !this.shower.destroyed) this.shower.visible = quality > 0;
   }
   private measure(real: number) {
@@ -1070,7 +1136,7 @@ export class Stage {
     }
     this.cue('ash', a.x, a.unit.side === 'hero' ? 0.85 : 0.6, a.unit.side === 'hero' ? 0.8 : 1);
     fx.burst(a.x, a.y - a.height * 0.55, 8, [a.look.glow, 0xffffff], 60, { gravity: -30, life: 0.8 });
-    if (!a.spirit) fx.later(0.34, () => { fx.thud(a.x, a.y, a.size * 0.8); fx.decal('ash', a.x, a.y + 1, 0.75 * a.size, 7, 0.7); });
+    if (!a.spirit) fx.later(0.34, () => { fx.thud(a.x, a.y, a.size * 0.8); this.splash(a.x, a.y, 1.1 * a.size); fx.decal('ash', a.x, a.y + 1, 0.75 * a.size, 7, 0.7); });
     fx.light(a.x, a.y - a.height * 0.5, 50, a.look.glow, 0.5, 0.5);
     if (a.unit.elite) { fx.ring(a.x, a.y, 5, 60, ELITES[a.unit.elite].color, 0.5, 0.3, 5); this.shake = Math.max(this.shake, 2); }
   }

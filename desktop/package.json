@@ -2,7 +2,7 @@
   "name": "cinzas-de-vhar",
   "productName": "Cinzas de Vhar",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Cinzas de Vhar em miniatura, acima da barra de tarefas",
   "main": "main.cjs",
   "scripts": {

@@ -49,7 +49,7 @@ Depois de derrotar Azgaroth (fase 40), o grupo pode renascer: fase, níveis, cin
 | `src/mini.ts` | Faixa de desktop: poucos botões e a ponte com o app. |
 | `src/save.ts` | Leitura e validação do save. |
 | `src/art/` | Pixel art gerada por código: rasterizador (`pix`), volumes e luz (`body`), personagens (`figures`, `looks`, `rig`, `heads`, `arms`, `wear`), golpes, gestos e quedas (`moves`), aparência dos equipamentos (`dress`), ícones (`icons`) e cenários (`scenery`, `depths`, `pieces`, `backdrops`). |
-| `src/view/` | Palco em PixiJS: paralaxe e animação (`stage`), entrada dos chefes (`entrances`), vida do cenário (`ambience`), efeitos de combate (`effects`, `ink`), névoa e chuva (`shaders`), luz e acabamento (`light`), letras (`letters`). Em `src/art`, `body` traz os materiais e texturas, `variants` sorteia a aparência de cada inimigo comum. |
+| `src/view/` | Palco em PixiJS: paralaxe e animação (`stage`), entrada dos chefes (`entrances`), vida do cenário (`ambience`), efeitos de combate (`effects`, `ink`), névoa e chuva (`shaders`), água do chão com reflexo ao vivo, ondas e anéis (`water`), luz e acabamento (`light`), letras (`letters`). Em `src/art`, `body` traz os materiais e texturas, `variants` sorteia a aparência de cada inimigo comum. |
 | `src/audio/` | Som gerado por código: amostras calculadas (`samples`), partitura (`score`), músicos em Web Audio (`band`), volumes e cena sonora (`sound`). |
 | `src/main.ts`, `src/tree.ts`, `src/arsenal.ts`, `src/codex.ts`, `src/mixer.ts` | Interface em HTML: fichas, talentos, arsenal, escolha de fase e avisos. |
 

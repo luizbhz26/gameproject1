@@ -29,7 +29,22 @@ export interface Layer {
   fog?: 0 | 1;
 }
 
+/** Água no chão: onde há e como se comporta. */
+export interface Water {
+  /** Uma linha por pixel abaixo do chão; o vermelho diz quanto falta para a margem. */
+  mask: HTMLCanvasElement;
+  /** Cor do fundo. */
+  deep: Color;
+  /** 0 é gelo: espelha sem ondular. */
+  wave: number;
+  /** Quanto o reflexo encolhe na vertical. */
+  stretch: number;
+  /** Chove na água. */
+  rain?: boolean;
+}
+
 export interface Scene {
+  water?: Water;
   sky: HTMLCanvasElement;
   /** Do mais distante ao mais próximo, todas atrás dos personagens. */
   back: Layer[];
@@ -196,6 +211,19 @@ export function reflect(p: Pix, sources: Pix[], c: Palette, mask: (x: number, y:
   }
 }
 
+/** Guarda onde o chão é água. `done` tira o que foi desenhado por cima depois: lápides e fogueiras não ondulam. */
+export function pool(p: Pix, mask: (x: number, y: number) => number) {
+  const before = p.data.slice();
+  return (): HTMLCanvasElement => {
+    const out = new Pix(TILE, VIEW_H - GROUND_Y);
+    for (let y = 0; y < out.h; y++) for (let x = 0; x < TILE; x++) {
+      const i = (y + GROUND_Y) * TILE + x, m = p.data[i] === before[i] ? Math.max(0, Math.min(1, mask(x, y + GROUND_Y))) : 0;
+      out.set(x, y, Math.round(m * 255) << 16);
+    }
+    return out.flush();
+  };
+}
+
 const ROWS = [0, 3, 8, 15, 25, 38, 56], WIDTHS = [24, 30, 36, 45, 60, 72];
 /** Lajes que crescem em direção à câmera, cada uma com seu tom, borda e rachaduras. */
 export function slabs(p: Pix, tone: Tone, polish: number, grime: Color, checker = false) {
@@ -289,7 +317,9 @@ function ramparts(mood: number): Scene {
 
   const play = tile(), g = toneOf(mix(c.dark, c.haze, 0.2), c.light, 0.95);
   slabs(play, g, 0, mix(c.haze, 0x908478, 0.4));
-  reflect(play, [near, mid], c, (i, y) => Math.min(0.4, Math.max(0, (fbm(i / 48, y / 7 + 44, 3, 15) - 0.6) * 9)));
+  const puddle = (i: number, y: number) => fbm(i / 48, y / 7 + 44, 3, 15) - 0.535;
+  reflect(play, [near, mid], c, (i, y) => Math.min(0.4, Math.max(0, puddle(i, y) * 9)));
+  const wet = pool(play, (i, y) => puddle(i, y) * 11);
   relics(play, toneOf(haze(0.12), c.light, 1), [18, 104, 156, 240, 296, 402, 444, 520, 574, 688], rng);
   bonfire(play, 344, GROUND_Y + 3, toneOf(haze(0.2), c.light, 1), c);
   const playProps: Prop[] = [...fire(c, 344, GROUND_Y - 1, 17, flame(17, c.fire, 4), 70, 0.6), { x: 344, y: GROUND_Y + 8, glow: { radius: 90, color: c.fire[2], alpha: 0.4, flat: 0.26 } }];
@@ -299,6 +329,7 @@ function ramparts(mood: number): Scene {
   const frontProps: Prop[] = [{ x: 300, y: -2, strip: chain(84, f), fps: 6 }, { x: 640, y: -2, strip: cage(40, 1.8, f), fps: 6 }];
 
   return {
+    water: { mask: wet(), deep: mix(c.dark, 0x2c3440, 0.4), wave: 0.8, stretch: 2.6 },
     sky: sky(c, mood === 1 || mood === 2 ? 70 : 0, rng),
     back: [layer(high, 0.015, { drift: 1.6 }), layer(giant, 0.03), layer(low, 0.05, { drift: 2.6 }), layer(far, 0.11), layer(mid, 0.25, { fog: 0 }), layer(near, 0.52, { props: nearProps, fog: 1 }), layer(play, 1, { props: playProps })],
     front: [layer(front, 1.9, { props: frontProps })],
@@ -350,10 +381,11 @@ function swamp(mood: number): Scene {
   mist(near, 160, 210, haze(0.55), 0, 0.42);
 
   // Água rasa entre ilhas de lama
-  const play = tile(), g = toneOf(mix(c.dark, c.haze, 0.2), c.light, 0.9, -1), land = (i: number, y: number) => fbm(i / 60, (y - GROUND_Y) / 13 + 8, 4, 12) - 0.525 + Math.max(0, 7 - (y - GROUND_Y)) * 0.05;
+  const play = tile(), g = toneOf(mix(c.dark, c.haze, 0.2), c.light, 0.9, -1), land = (i: number, y: number) => fbm(i / 60, (y - GROUND_Y) / 13 + 8, 4, 12) - 0.6 + Math.max(0, 7 - (y - GROUND_Y)) * 0.05;
   for (let y = GROUND_Y - 1; y < VIEW_H; y++) for (let i = 0; i < TILE; i++) play.set(i, y, at(g, 0.36 + (fbm(i / 6, y / 2.4, 3, 120) - 0.5) * 0.7 - (y - GROUND_Y) / 56 * 0.12));
   reflect(play, [near, mid], c, (i, y) => { const d = land(i, y); return d > 0 ? 0 : d > -0.012 ? 0.85 : 0.52; }, 2.6);
   for (let y = GROUND_Y + 1; y < VIEW_H; y++) for (let i = 0; i < TILE; i++) { const d = land(i, y); if (d > 0 && land(i, y + 1) <= 0) play.set(i, y, at(g, 0.04)); else if (d > 0 && land(i, y - 1) <= 0) play.set(i, y, at(g, 0.78)); }
+  const wet = pool(play, (i, y) => 0.1 - land(i, y) * 12);
   relics(play, toneOf(haze(0.14), c.light, 0.9, -1), [30, 128, 214, 262, 390, 470, 566, 640], rng);
   const reed = [haze(0.1), haze(0.22), haze(0.36)];
   along(64, rng, (i) => { for (let j = 0; j < 5; j++) { const h = 5 + rng() * 12; play.line(i + j * 2, GROUND_Y + 2, i + j * 2 + (rng() - 0.5) * 8, GROUND_Y + 1 - h, reed[Math.floor(rng() * 3)]); } });
@@ -369,6 +401,7 @@ function swamp(mood: number): Scene {
   const frontProps: Prop[] = [{ x: 480, y: -4, strip: hanged(36, 2.6, f), fps: 5 }, { x: 330, y: -2, strip: moss(34, 70, f, 3), fps: 5 }];
 
   return {
+    water: { mask: wet(), deep: mix(c.dark, c.haze, 0.3), wave: 1, stretch: 3.3, rain: true },
     sky: sky(c, mood === 1 ? 60 : 0, rng),
     back: [layer(high, 0.015, { drift: 1.4 }), layer(giant, 0.03), layer(far, 0.12), layer(mid, 0.28, { props: midProps, fog: 0 }), layer(near, 0.56, { props: nearProps, fog: 1 }), layer(play, 1, { props: playProps })],
     front: [layer(front, 1.9, { props: frontProps })],
@@ -444,6 +477,8 @@ function cathedralScene(mood: number): Scene {
   const play = tile(), g = toneOf(mix(c.dark, c.haze, 0.3), c.light, 0.85, -1);
   slabs(play, g, 1, c.haze, true);
   reflect(play, [near, giant], c, (i, y) => 0.24 + Math.min(0.34, Math.max(0, (fbm(i / 48, y / 8 + 90, 3, 15) - 0.52) * 5)) - (y - GROUND_Y) / 56 * 0.1, 2.9);
+  // A nave alagou: a água cobre as lajes mais baixas
+  const wet = pool(play, (i, y) => (fbm(i / 48, y / 8 + 90, 3, 15) - 0.47) * 10);
   relics(play, toneOf(haze(0.2), c.light, 0.95, -1), [70, 250, 420, 560, 690], rng);
   const playProps: Prop[] = [];
   // Luz colorida do vitral no piso
@@ -455,6 +490,7 @@ function cathedralScene(mood: number): Scene {
   const frontProps: Prop[] = [{ x: 250, y: -2, strip: cage(80, 2.2, f), fps: 6 }, { x: 610, y: -2, strip: chain(96, f), fps: 6 }];
 
   return {
+    water: { mask: wet(), deep: mix(c.dark, c.haze, 0.25), wave: 0.9, stretch: 2.9 },
     sky: sky(c, mood === 3 ? 0 : 150, rng),
     back: [layer(high, 0.015, { drift: 2 }), layer(giant, 0.03, { props: giantProps }), layer(far, 0.12), layer(mid, 0.27, { props: midProps, fog: 0 }), layer(near, 0.55, { props: nearProps, fog: 1 }), layer(play, 1, { props: playProps })],
     front: [layer(front, 1.9, { props: frontProps })],

@@ -4,7 +4,7 @@ import {
   stone, swing, toneOf, tower, tree, viaduct, type Prop, type Rng, type Strip, type Tone,
 } from './pieces';
 import { Pix, bayer, mix, type Color } from './pix';
-import { GROUND_Y, TILE, VIEW_H, along, bonfire, context, crowsOf, fire, layer, reflect, relics, sky, slabs, tile, type Scene } from './scenery';
+import { GROUND_Y, TILE, VIEW_H, along, bonfire, context, crowsOf, fire, layer, pool, reflect, relics, sky, slabs, tile, type Scene } from './scenery';
 
 // ---------- Peças ----------
 
@@ -132,6 +132,7 @@ export function frost(mood: number): Scene {
   }
   for (let i = 0; i < TILE; i++) { const h = Math.round(dune(i, 50, 30) * 5); for (let j = 1; j <= h; j++) play.set(i, GROUND_Y - j, at(g, 0.86 - (h - j) * 0.06)); }
   reflect(play, [near, mid], c, (i, y) => (frozen(i, y - GROUND_Y) > 0.6 ? 0.42 : 0));
+  const wet = pool(play, (i, y) => (frozen(i, y - GROUND_Y) - 0.6) * 14 + 0.1);
   relics(play, toneOf(haze(0.2), c.light, 1), [60, 170, 320, 470, 590, 680], rng);
   bonfire(play, 268, GROUND_Y + 3, toneOf(haze(0.2), c.light, 1), c);
   const playProps = fire(c, 268, GROUND_Y - 1, 15, flame(15, c.fire, 4), 58, 0.5);
@@ -141,6 +142,7 @@ export function frost(mood: number): Scene {
   cap(front, 0.3, 4);
 
   return {
+    water: { mask: wet(), deep: mix(0x34607e, c.haze, 0.3), wave: 0, stretch: 1.7 },
     sky: sky(c, mood === 3 ? 0 : 120, rng),
     back: [layer(high, 0.015, { drift: 4 }), layer(giant, 0.03), layer(aurora, 0.02, { pulse: 0.5, drift: 1 }), layer(far, 0.12), layer(mid, 0.27, { fog: 0 }), layer(near, 0.55, { props: nearProps, fog: 1 }), layer(play, 1, { props: playProps })],
     front: [layer(front, 1.9)],
@@ -194,6 +196,10 @@ export function grove(mood: number): Scene {
     play.set(i, GROUND_Y + y, color);
   }
   for (let i = 0; i < TILE; i++) { const h = Math.round(hash(i >> 1, 8) * 4); for (let j = 1; j <= h; j++) play.set(i, GROUND_Y - j, hash(i, j) < 0.5 ? at(red, 0.5) : at(g, 0.5)); }
+  // Um córrego entre as raízes, com folhas boiando
+  const brook = (i: number, y: number) => 0.53 - fbm(i / 72, (y - GROUND_Y) / 15 + 26, 3, 10) - Math.max(0, 5 - (y - GROUND_Y)) * 0.03, leafy = (i: number, y: number) => hash(i >> 1, y + 300) < 0.022;
+  reflect(play, [near, mid], c, (i, y) => (brook(i, y) > 0 && !leafy(i, y) ? 0.5 : 0), 2.4);
+  const wet = pool(play, (i, y) => (leafy(i, y) ? 0 : brook(i, y) * 12));
   relics(play, toneOf(haze(0.16), c.light, 1, -1), [40, 180, 340, 450, 560, 690], rng);
   bonfire(play, 268, GROUND_Y + 3, toneOf(haze(0.18), c.light, 1, -1), c);
   const playProps = fire(c, 268, GROUND_Y - 1, 15, flame(15, c.fire, 4), 58, 0.5);
@@ -205,6 +211,7 @@ export function grove(mood: number): Scene {
   const frontProps: Prop[] = [{ x: 330, y: -4, strip: mask(36, 3, toneOf(0x3c3028, c.light, 0.5, -1), f), fps: 6 }, { x: 590, y: -4, strip: mask(50, 2.4, toneOf(0x3c3028, c.light, 0.5, -1), f), fps: 6 }];
 
   return {
+    water: { mask: wet(), deep: mix(c.dark, c.haze, 0.22), wave: 0.9, stretch: 3 },
     sky: sky(c, mood === 3 ? 0 : 90, rng),
     back: [layer(high, 0.015, { drift: 2 }), layer(giant, 0.03), layer(far, 0.12), layer(mid, 0.27, { props: midProps, fog: 0 }), layer(near, 0.55, { props: nearProps, fog: 1 }), layer(play, 1, { props: playProps })],
     front: [layer(front, 1.9, { props: frontProps })],
@@ -261,6 +268,10 @@ export function crypt(mood: number): Scene {
 
   const play = tile(), g = toneOf(mix(c.dark, c.haze, 0.3), c.light, 0.9);
   slabs(play, g, 0, haze(0.05));
+  // Infiltração: a água empoça nas lajes gastas
+  const seep = (i: number, y: number) => fbm(i / 60, y / 9 + 21, 3, 12) - 0.5;
+  reflect(play, [near, mid], c, (i, y) => Math.min(0.4, Math.max(0, seep(i, y) * 8)), 2.2);
+  const wet = pool(play, (i, y) => seep(i, y) * 11);
   const playProps: Prop[] = [];
   for (let i = 0; i < 34; i++) { const px = rng() * TILE, py = GROUND_Y + 4 + rng() * 48, r = 2 + (py - GROUND_Y) / 22; if (rng() < 0.4) deadhead(play, px, py, r, bone(0.12, 1)); else { const a = rng() * 3; limb(play, px, py, r * 0.45, px + Math.cos(a) * r * 4, py + Math.sin(a) * r, r * 0.45, bone(0.16, 1), 0.1); } }
   relics(play, toneOf(haze(0.16), c.light, 1), [50, 200, 350, 520, 640], rng);
@@ -272,6 +283,7 @@ export function crypt(mood: number): Scene {
   const frontProps: Prop[] = [{ x: 280, y: -2, strip: chain(110, f), fps: 6 }, { x: 620, y: -2, strip: cage(70, 2.2, f), fps: 6 }];
 
   return {
+    water: { mask: wet(), deep: mix(c.dark, 0x1c2420, 0.4), wave: 0.7, stretch: 2.2 },
     sky: sky(c, 0, rng),
     back: [layer(high, 0.02), layer(giant, 0.05, { props: giantProps }), layer(far, 0.14, { props: farProps }), layer(mid, 0.3, { props: midProps, fog: 0 }), layer(near, 0.55, { props: nearProps, fog: 1 }), layer(play, 1, { props: playProps })],
     front: [layer(front, 1.9, { props: frontProps })],
