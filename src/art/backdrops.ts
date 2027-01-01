@@ -1,6 +1,7 @@
 // Fundos parados dos retratos: de onde vem cada herói e onde espreita cada inimigo.
 import type { HeroId, Scenery } from '../data';
 import { angel, arch, archtree, at, basalt, citadel, facade, fall, fbm, fill, flame, grain, hash, kneeler, lancet, ledge, limb, mist, mountains, noise, orb, spire, stone, toneOf, tower, tree, viaduct, type Strip, type Tone } from './pieces';
+import { bigSword, carve, deadhead, foliage, leaning, skullwall, snowcap } from './depths';
 import { Pix, bayer, mix, seeded, type Color } from './pix';
 import { PALETTES } from './scenery';
 
@@ -160,6 +161,35 @@ const LAIRS: Record<Scenery, (p: Pix, rng: () => number) => void> = {
     put(p, fall(4, 34, c.fire.slice(0, 4), 1), 33, 30); mist(p, 40, 66, c.sky[4], 0, 0.6);
     basalt(p, -6, 68, 26, 46, t(0.16), rng, c.fire[2]); basalt(p, 50, 68, 26, 54, t(0.14), rng, c.fire[2]);
     for (let y = 65; y < H; y++) for (let x = 0; x < W; x++) { const n = Math.abs(fbm(x / 13, y / 5, 3) - 0.5); p.set(x, y, n < 0.018 ? c.fire[1] : n < 0.04 ? c.fire[3] : at(t(0.12), 0.34 + noise(x / 3, y) * 0.24)); }
+  },
+  frost: (p, rng) => {
+    const c = PALETTES.frost[0], t = (k: number) => toneOf(mix(c.dark, c.haze, k), c.light, 1 - k * 0.6, 1, c.window);
+    mountains(p, (x) => 46 - Math.max(0, 1 - Math.abs(x - 46) / 34) * 24 - noise(x / 6, 1) * 7, t(0.66), 9); citadel(p, 16, 62, 0.3, t(0.56), rng); mist(p, 36, 62, c.sky[4], 0, 0.8);
+    kneeler(p, 50, 66, 0.44, t(0.4), -1); snowcap(p, c.light, 2); tree(p, 5, 68, 110, 7, t(0.16), rng, { gen: 1 });
+    for (let x = 0; x < W; x++) { const y0 = 62 + Math.round(noise(x / 12, 4) * 5); for (let y = y0; y < H; y++) p.set(x, y, at(t(0.72), 0.66 - (y - y0) * 0.03 + (noise(x / 4, y / 2) - 0.5) * 0.3)); }
+  },
+  grove: (p, rng) => {
+    const c = PALETTES.grove[0], t = (k: number) => toneOf(mix(c.dark, c.haze, k), c.light, 1 - k * 0.6, -1), red = toneOf(c.cloth, 0xffa080, 0.8, -1);
+    const o = orb('moon', 12, c.light); paste(p, { canvas: o, w: o.width, h: o.height }, 22, 5);
+    for (let i = 0; i < 6; i++) tree(p, 4 + i * 12, 66, 90, 4, t(0.55), rng, { spread: 1 }); mist(p, 34, 66, c.sky[3], 0, 0.6);
+    tree(p, 6, 69, 150, 15, t(0.14), rng, { gen: 1 }); tree(p, 64, 69, 150, 13, t(0.14), rng, { gen: 1 }); carve(p, 7, 40, 5, t(0.14), 0xffb070); carve(p, 64, 46, 4, t(0.14), 0xffb070);
+    foliage(p, 6, 6, 26, 11, red); foliage(p, 62, 4, 26, 12, red);
+    for (let y = 65; y < H; y++) for (let x = 0; x < W; x++) p.set(x, y, hash(x >> 1, y) < 0.3 ? at(red, 0.25 + hash(x, y) * 0.4) : at(t(0.14), 0.3 + noise(x / 3, y) * 0.3));
+  },
+  crypt: (p) => {
+    const c = PALETTES.crypt[0], t = (k: number) => toneOf(mix(c.dark, c.haze, k), c.light, 1 - k * 0.5, 1), bone = toneOf(0x9c8c70, c.light, 1);
+    fill(p, 0, 0, W, 68, stone(t(0.3), 9, 6, 0)); skullwall(p, 0, 12, W, 34, 5, toneOf(mix(0x9c8c70, c.dark, 0.45), c.light, 0.9)); ledge(p, 0, 46, W, 3, t(0.4));
+    arch(p, 17, 67, 35, 62, 5, t(0.5)); for (let y = 14; y < 66; y++) for (let x = 23; x < 46; x++) if (Math.abs(x - 34) < 11) p.set(x, y, mix(0x0c0808, 0x6c4820, Math.max(0, (y - 24) / 70)));
+    floor(p, t(0.34)); const f = flame(6, c.fire, 2);
+    for (const [x, y] of [[8, 58], [13, 61], [56, 60], [62, 57], [34, 63]]) { shine(p, x, y - 3, 14, 0xffa040, 0.7); p.rect(x - 1, y, 2, 68 - y, 0xe0d4b8); put(p, f, x, y); }
+    for (let i = 0; i < 8; i++) deadhead(p, i * 9 + 4, H - 4 - (i % 2) * 2, 3, bone);
+  },
+  altar: (p, rng) => {
+    const c = PALETTES.altar[0], t = (k: number) => toneOf(mix(c.dark, c.haze, k), c.light, 1 - k * 0.6, 1, c.window);
+    const o = orb('eclipse', 10, c.fire[1]); shine(p, 35, 18, 30, 0xffe0a0, 0.7); paste(p, { canvas: o, w: o.width, h: o.height }, 35 - (o.width >> 1), 18 - (o.height >> 1));
+    for (const [x, h, k] of [[6, 46, 0.35], [18, 36, 0.24], [52, 36, -0.24], [64, 46, -0.35]]) leaning(p, x, 66, 9, h, k, t(0.6), rng); mist(p, 36, 66, c.sky[4], 0, 0.7);
+    for (const [x, h] of [[10, 34], [60, 40], [46, 24]]) bigSword(p, x, 68, h, (x - 35) * 0.05, t(0.24));
+    for (let x = 0; x < W; x++) { const y0 = 63 + Math.round(noise(x / 14, 8) * 4); for (let y = y0; y < H; y++) p.set(x, y, hash(x, y) < 0.012 ? c.fire[2] : at(t(0.5), 0.6 - (y - y0) * 0.025 + Math.sin(x * 0.3 + y * 1.3) * 0.08)); }
   },
 };
 

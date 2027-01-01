@@ -21,6 +21,6 @@ describe('variações dos inimigos', () => {
     }
   });
   it('chefes e heróis não mudam', () => {
-    for (const id of ['bossKing', 'bossDemon', 'knight', 'huntress:a']) expect(vary(id, LOOKS[id], 0.3)).toBe(LOOKS[id]);
+    for (const id of ['bossKing', 'bossDemon', 'knight', 'huntress:a', 'bossFirst', 'knight:c+']) expect(vary(id, LOOKS[id], 0.3)).toBe(LOOKS[id]);
   });
 });

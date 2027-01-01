@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { BALANCE, ELITES, ENEMIES, HEROES, HERO_IDS, ZONES, type EnemyId, type HeroId, type Trigger } from '../src/data';
+import { LOOKS } from '../src/art/looks';
+import { ASCENSION_LEVEL, BALANCE, ELITES, ENEMIES, HEROES, HERO_IDS, ZONES, type EnemyId, type HeroId, type Trigger } from '../src/data';
 import {
-  advance, allNodes, buyLegacy, canRebirth, freePoints, heroStats, rebirth, chosenPath, createGame, deriveHero, learnTalent, resetTalents, talentBlock, equip, equipBest, goToStage, eliteChance, enemyPower, salvage, unequip, upgradeItem, isBossStage, levelCost, levelUp, maxAffordable, newSave, setPushing, tick, toggleParty, zoneOf,
+  advance, allNodes, className, forge, buyLegacy, canRebirth, freePoints, heroStats, rebirth, chosenPath, createGame, deriveHero, learnTalent, resetTalents, talentBlock, equip, equipBest, goToStage, eliteChance, enemyPower, salvage, unequip, upgradeItem, isBossStage, levelCost, levelUp, maxAffordable, newSave, setPushing, tick, toggleParty, zoneOf,
 } from '../src/engine';
-import { BAG_SIZE, LEGENDARY, itemScore, makeItem, rollItem, salvageValue, upgradeCost, type Item } from '../src/gear';
+import { BAG_SIZE, FORGE_COST, LEGENDARY, LEGENDS, SLOTS, canWear, parseItem, itemScore, makeItem, rollItem, salvageValue, upgradeCost, type Item } from '../src/gear';
 import { LEGACY, LEGACY_IDS, REBIRTH_STAGE, legacyCost, nextSoulStage, soulsFor, type LegacyId } from '../src/legacy';
 import { BONDS, BOSS_STORIES, CHAPTER_LEVELS, ENEMY_STORIES, HERO_STORIES, activeBonds, firstSeen } from '../src/lore';
 import { describeSkill, describeTrigger } from '../src/describe';
 import { parseSave } from '../src/save';
+import { CLASS_SETS } from '../src/sets';
 
 function seeded(seed = 1) {
   return () => {
@@ -22,10 +24,10 @@ function finish(game: ReturnType<typeof createGame>) {
   while (game.battle.phase === 'march' || game.battle.phase === 'fight') tick(game);
 }
 
-function spendAll(game: ReturnType<typeof createGame>, path: 0 | 1) {
+function spendAll(game: ReturnType<typeof createGame>, path: 0 | 1 | 2) {
   for (const id of Object.keys(game.save.levels) as HeroId[]) {
     const { trunk, paths } = HEROES[id];
-    for (const node of [...trunk, ...paths[path].nodes]) while (learnTalent(game, id, node.id));
+    for (const node of [...trunk, ...paths[path].nodes.slice(0, -1), ...paths[path].rise.nodes, ...paths[path].nodes.slice(-1)]) while (learnTalent(game, id, node.id));
   }
 }
 
@@ -84,7 +86,8 @@ describe('progressão', () => {
   it('zonas têm 10 fases, com chefe na última', () => {
     expect(zoneOf(10)).toMatchObject({ step: 10, cycle: 1 });
     expect(zoneOf(11)).toMatchObject({ step: 1, cycle: 1 });
-    expect(zoneOf(41).cycle).toBe(2);
+    expect(zoneOf(41).cycle).toBe(1);
+    expect(zoneOf(ZONES.length * 10 + 1).cycle).toBe(2);
     expect(isBossStage(10)).toBe(true);
     expect(isBossStage(11)).toBe(false);
   });
@@ -135,11 +138,11 @@ describe('talentos', () => {
   });
 
   it('toda habilidade de todo herói funciona em combate', () => {
-    for (const id of HERO_IDS) for (const path of [0, 1] as const) {
+    for (const id of HERO_IDS) for (const path of [0, 1, 2] as const) {
       const game = createGame({ ...newSave(), stage: 40, maxStage: 40, levels: { [id]: 60 }, party: [id] }, seeded());
       spendAll(game, path);
       const { skills } = deriveHero(id, 60, game.save.talents[id]);
-      expect(skills).toHaveLength(4);
+      expect(skills).toHaveLength(5);
       const used = new Set<string>();
       game.battle.heroes[0].mods.regen = 0;
       for (let i = 0; i < 600; i++) {
@@ -274,7 +277,7 @@ describe('classes: reações e dogmas', () => {
   });
 
   it('só um dogma por caminho, e qualquer um abre o Eco', () => {
-    for (const id of HERO_IDS) for (const p of ['a', 'b'] as const) {
+    for (const id of HERO_IDS) for (const p of ['a', 'b', 'c'] as const) {
       const levels = { [id]: 120 } as Partial<Record<HeroId, number>>;
       const game = createGame({ ...newSave(), levels, party: [id], maxStage: 40 }, seeded());
       const chain = HEROES[id].paths.find((x) => x.id === p)!.nodes;
@@ -315,10 +318,11 @@ describe('classes: reações e dogmas', () => {
 });
 
 describe('dificuldade gradual', () => {
-  it('cresce sempre, e cada vez mais depressa', () => {
+  it('cresce sempre: acelera até o Abismo e segue firme depois dele', () => {
     const growth = (s: number) => enemyPower(s + 1) / enemyPower(s);
     expect(enemyPower(1)).toBeCloseTo(1);
-    for (let s = 1; s < 200; s++) expect(growth(s + 1)).toBeGreaterThanOrEqual(growth(s) - 1e-9);
+    for (let s = 1; s < BALANCE.enemyGrowth.turn - 1; s++) expect(growth(s + 1)).toBeGreaterThanOrEqual(growth(s) - 1e-9);
+    for (let s = BALANCE.enemyGrowth.turn; s < 200; s++) expect(growth(s)).toBeCloseTo(BALANCE.enemyGrowth.deep);
     expect(growth(1)).toBeLessThan(BALANCE.enemyGrowth.to);
     for (let s = 1; s < 200; s++) if (!isBossStage(s) && !isBossStage(s + 1)) expect(eliteChance(s + 1)).toBeGreaterThanOrEqual(eliteChance(s));
   });
@@ -446,6 +450,65 @@ describe('renascimento', () => {
     }
     expect(lives.at(-1)!.best).toBeGreaterThan(lives[0].best + 5);
   }, 30_000);
+});
+
+describe('evoluções e conjuntos de classe', () => {
+  it('a ascensão pede dogma e nível, muda o nome e fica no save', () => {
+    for (const id of HERO_IDS) for (const path of HEROES[id].paths) {
+      const game = createGame({ ...newSave(), levels: { [id]: 120 }, party: [id], maxStage: 60 }, seeded());
+      const top = path.rise.nodes[0].id;
+      for (const n of path.nodes.slice(0, -3)) while (learnTalent(game, id, n.id));
+      expect(talentBlock(game.save, id, top)).toMatch('dogma');
+      expect(learnTalent(game, id, `${path.id}7`)).toBe(true);
+      game.save.levels[id] = ASCENSION_LEVEL - 1;
+      expect(talentBlock(game.save, id, top)).toMatch(/nível|ponto/i);
+      game.save.levels[id] = 120;
+      expect(learnTalent(game, id, top)).toBe(true);
+      expect(className(id, game.save.talents[id])).toBe(path.rise.className);
+      expect(LOOKS[`${id}:${path.id}+`]).toBeDefined();
+      expect(parseSave(JSON.stringify(game.save))!.talents[id]).toEqual(game.save.talents[id]);
+    }
+  });
+
+  it('peça de classe só serve no dono, e o conjunto soma bônus com duas e três', () => {
+    const game = createGame({ ...newSave(), levels: { knight: 30, priestess: 30 }, party: ['knight', 'priestess'], maxStage: 30, shards: FORGE_COST * 3 }, seeded());
+    const set = CLASS_SETS.knight[1];
+    const items = SLOTS.map((slot) => forge(game, 'knight', 1, slot)!);
+    expect(game.save.shards).toBe(0);
+    expect(forge(game, 'knight', 1, 'weapon')).toBeNull();
+    for (const i of items) { expect(i.rarity).toBeGreaterThanOrEqual(2); expect(canWear(i, 'priestess')).toBe(false); expect(equip(game, 'priestess', i.id)).toBe(false); expect(parseItem(structuredClone(i))).toEqual(i); }
+    const has = () => heroStats(game.save, 'knight').triggers.includes(set.three);
+    equip(game, 'knight', items[0].id);
+    const one = heroStats(game.save, 'knight').mods.crit;
+    equip(game, 'knight', items[1].id);
+    expect(heroStats(game.save, 'knight').mods.crit).toBeCloseTo(one + set.two.crit!);
+    expect(has()).toBe(false);
+    equip(game, 'knight', items[2].id);
+    expect(has()).toBe(true);
+    expect(parseSave(JSON.stringify(game.save))!.gear.knight).toEqual(game.save.gear.knight);
+  });
+
+  it('item de classe adulterado não entra no save', () => {
+    const item = { id: 1, slot: 'weapon', rarity: 3, level: 9, plus: 0, name: 1, mods: {}, locked: false };
+    expect(parseItem({ ...item, hero: 'knight' })).not.toBeNull();
+    for (const bad of [{ hero: 'rei' }, { hero: 'knight', name: 3 }, { hero: 'knight', rarity: 1 }, { hero: null }]) expect(parseItem({ ...item, ...bad })).toBeNull();
+  });
+
+  it('peças de classe caem só para heróis que já chegaram, e toda reação se descreve', () => {
+    const rng = seeded(4), seen = new Set<string>();
+    for (let i = 0; i < 4000; i++) { const item = rollItem('boss', 50, i, rng, 1, ['knight', 'huntress']); if (item?.hero) seen.add(`${item.hero}${item.name}${item.slot}`); }
+    expect(seen.size).toBe(18);
+    expect([...seen].every((s) => /^(knight|huntress)/.test(s))).toBe(true);
+    for (const id of HERO_IDS) for (const s of CLASS_SETS[id]) expect(describeTrigger(s.three)).not.toMatch(/undefined|NaN/);
+  });
+
+  it('cada zona tem chefe, conjunto lendário e figura próprios', () => {
+    expect(ZONES).toHaveLength(8);
+    expect(LEGENDS).toHaveLength(ZONES.length);
+    expect(new Set(ZONES.map((z) => z.scenery)).size).toBe(ZONES.length);
+    for (const z of ZONES) for (const id of [...z.enemies, z.heavy, z.boss.sprite]) expect(LOOKS[id], id).toBeDefined();
+    expect(enemyPower(41) / enemyPower(40)).toBeCloseTo(BALANCE.enemyGrowth.deep);
+  });
 });
 
 describe('histórias e elos', () => {

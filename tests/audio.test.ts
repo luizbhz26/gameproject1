@@ -23,7 +23,7 @@ describe('som', () => {
   }, 30_000);
 
   it('o ambiente dá a volta sem emenda audível', () => {
-    for (const place of ['ramparts', 'swamp', 'cathedral', 'abyss', 'fire'] as Place[]) {
+    for (const place of ['ramparts', 'swamp', 'cathedral', 'abyss', 'frost', 'grove', 'crypt', 'altar', 'fire'] as Place[]) {
       const data = makePlace(place);
       check(place, data);
       expect(Math.abs(data[0] - data[data.length - 1]), place).toBeLessThan(0.12);
@@ -32,7 +32,7 @@ describe('som', () => {
 
   it('cada zona, chefe e escola de magia tem som próprio', () => {
     for (const { scenery, boss } of ZONES) { expect(THEMES[scenery]).toBeDefined(); expect(THEMES[boss.sprite as ThemeId]).toBeDefined(); }
-    for (const fx of ['fire', 'holy', 'dark', 'blade', 'arrow', 'poison', 'bone', 'blood'] as const) { expect(SFX_NAMES).toContain(castOf(fx)); expect(SFX_NAMES).toContain(hitOf(fx)); }
+    for (const fx of ['fire', 'holy', 'dark', 'blade', 'arrow', 'poison', 'bone', 'blood', 'frost', 'storm'] as const) { expect(SFX_NAMES).toContain(castOf(fx)); expect(SFX_NAMES).toContain(hitOf(fx)); }
   });
 
   it('as melodias fecham os compassos e repousam em notas do acorde', () => {

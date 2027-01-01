@@ -303,7 +303,7 @@ class Actor implements Caster {
 
 const DARK = { color: 0, power: 0 };
 /** Quanto o chão de cada lugar espelha a luz. */
-const WET: Record<Scenery, number> = { ramparts: 1.3, swamp: 1.7, cathedral: 1.9, abyss: 0.9 };
+const WET: Record<Scenery, number> = { ramparts: 1.3, swamp: 1.7, cathedral: 1.9, abyss: 0.9, frost: 1.2, grove: 1, crypt: 1.3, altar: 0.7 };
 
 
 export class Stage {
@@ -559,6 +559,15 @@ export class Stage {
       case 'petals':
         this.spawn({ x, y: anywhere ? rand(0, VIEW_H) : -4, vx: rand(-14, -3) * depth, vy: rand(6, 13) * depth, life: rand(9, 18), size, depth, wobble: 14 }, pick([0xe8f0ff, 0xa8c0f0, 0x6880b8]), false);
         break;
+      case 'snow':
+        this.spawn({ x, y: anywhere ? rand(0, VIEW_H) : -4, vx: rand(-46, -16) * depth, vy: rand(16, 34) * depth, life: rand(5, 11), size: depth > 1.2 ? 2 : 1, depth, wobble: 16 }, pick([0xffffff, 0xe0ecfa, 0xa8c0dc]), false);
+        break;
+      case 'leaves':
+        this.spawn({ x, y: anywhere ? rand(0, VIEW_H) : -4, vx: rand(-20, -6) * depth, vy: rand(8, 17) * depth, life: rand(8, 16), size: depth > 0.6 ? 2 : 1, depth, wobble: 26 }, pick([0xc0303c, 0x84202c, 0xe0604c]), false);
+        break;
+      case 'dust':
+        this.spawn({ x, y: anywhere ? rand(0, VIEW_H) : rand(20, 200), vx: rand(-7, 2), vy: rand(-3, 5), life: rand(5, 11), size: 1, depth, wobble: 8 }, pick([0xf0dca8, 0xb89c68, 0x786448]));
+        break;
       case 'embers':
         this.spawn({ x, y: anywhere ? rand(0, VIEW_H) : VIEW_H + 3, vx: rand(-10, 12), vy: rand(-46, -16) * depth, life: rand(3, 7), size, depth, wobble: 20 }, pick(this.scene.embers ?? [0xffe090, 0xff9030, 0xe04c10]));
         break;
@@ -728,7 +737,7 @@ export class Stage {
         // Algo sempre liga quem conjura a quem sofre.
         const flight = e.proc ? 0.14 : 0.2, go = delay - flight;
         if (kind === 'arrow') for (let k = 0; k < (foes.length > 1 && !e.proc ? 3 : 1); k++) fx.later(go + k * 0.04, () => fx.shoot(caster.tip, [t.x + (k ? rand(-9, 9) : 0), t.y - t.height * (0.5 + (k ? rand(-0.2, 0.2) : 0))], flight, pal, foes.length === 1 && !e.proc, foes.length > 1 ? 16 + k * 8 : 4));
-        else if (kind === 'fire' || kind === 'dark' || kind === 'poison') fx.later(go, () => fx.orb(kind, caster.tip, at(), flight, pal, e.proc ? 2.6 : 5));
+        else if (kind === 'fire' || kind === 'dark' || kind === 'poison' || kind === 'frost') fx.later(go, () => fx.orb(kind, caster.tip, at(), flight, pal, e.proc ? 2.6 : 5));
         else if ((kind === 'blade' || kind === 'blood') && !e.proc) fx.later(go + 0.08, () => {
           const [x0, y0] = [caster.x + dir * 12, caster.y - caster.height * 0.5], [x1, y1] = at();
           fx.act(0.2, (p) => fx.lit.line(x0 + (x1 - x0) * smooth(p * 1.3) * 0.8, y0, x0 + (x1 - x0) * smooth(p * 3), y1, 0.3, pal[1], 1 - p, 7 * (1 - p)));
@@ -829,16 +838,16 @@ export class Stage {
     }
     const passed = (at: number) => before < at && t >= at;
     if (passed(act.land)) {
-      this.cue(({ throne: 'heave', mire: 'hitPoison', descent: 'hitHoly', meteor: 'hitFire' } as const)[act.kind], boss.x, 1, 0.7);
+      this.cue(({ throne: 'heave', mire: 'hitPoison', descent: 'hitHoly', meteor: 'hitFire', blizzard: 'hitFrost', pounce: 'heavy', assemble: 'hitBone', kindle: 'hitFire' } as const)[act.kind], boss.x, 1, 0.7);
       if (act.kind === 'meteor') this.cue('downfall', boss.x, 0.7);
       fx.landing(act.kind, boss, pal);
     }
     if (passed(act.roar)) {
       this.arrived = true;
       boss.cast = 0;
-      boss.gesture = act.kind === 'mire' || act.kind === 'descent' ? 'ascend' : 'raise';
+      boss.gesture = ['mire', 'descent', 'assemble', 'kindle'].includes(act.kind) ? 'ascend' : 'raise';
       this.cue('arrive', boss.x);
-      fx.later(0.2, () => { this.cue('roar', boss.x, 0.7, act.kind === 'descent' ? 1.5 : act.kind === 'mire' ? 1.25 : 0.9); fx.arrive(boss, pal); });
+      fx.later(0.2, () => { this.cue('roar', boss.x, 0.7, act.kind === 'descent' ? 1.5 : act.kind === 'mire' || act.kind === 'pounce' ? 1.25 : act.kind === 'blizzard' ? 0.75 : 0.9); fx.arrive(boss, pal); });
     }
     return stand.dx;
   }
@@ -1068,6 +1077,11 @@ export class Stage {
     if (a.unit.sprite === 'bossSeraph') for (let i = 0; i < 46; i++) fx.later(rand(0, DOWNFALL), () => fx.spawn({ x: x + rand(-70, 70), y: y - rand(60, 170), vx: rand(-14, 8), vy: rand(12, 30), floor: y + rand(0, 8), life: rand(1.6, 3.2), size: pick([1, 2, 2]), wobble: 26 }, pick([0xf4f6ff, 0xc8d8f4, 0x8aa4d8]), false));
     if (a.unit.sprite === 'bossDemon') fx.later(DOWNFALL * 0.9, () => { fx.decal('scorch', x, y, 1.9, 12, 0.95); this.shake = Math.max(this.shake, 6); });
     if (a.unit.sprite === 'bossKing') fx.later(DOWNFALL * 0.5, () => { this.cue('heavy', x, 0.9, 0.6); fx.decal('crack', x - 30, y, 1, 12, 0.9); });
+    if (a.unit.sprite === 'bossFrost') fx.later(DOWNFALL * 0.9, () => { this.cue('hitFrost', x, 1, 0.6); fx.landing('blizzard', a, FX.frost); });
+    // Os rostos roubados se soltam e sobem
+    if (a.unit.sprite === 'bossBeast') for (let i = 0; i < 9; i++) fx.later(rand(0.1, 1.1), () => { const sx = x + rand(-50, 50), sy = y - rand(20, 60), sway = rand(0, 6); fx.act(1.7, (p) => { const k = Math.min(1, p * 5, (1 - p) * 2.5), cx = Math.round(sx + Math.sin(p * 5 + sway) * 8), cy = Math.round(sy - p * 80); fx.lit.glow(cx, cy, 12, a.look.glow, 0.6 * k); fx.ink.disc(cx, cy, 4, 0xe8dcc8, k); fx.ink.rect(cx - 2, cy - 1, 1, 2, 0x140c14, k); fx.ink.rect(cx + 1, cy - 1, 1, 2, 0x140c14, k); fx.ink.rect(cx - 1, cy + 2, 2, 1, 0x140c14, k); }); });
+    if (a.unit.sprite === 'bossScribe') for (let i = 0; i < 50; i++) fx.later(rand(0, DOWNFALL), () => fx.spawn({ x: x + rand(-40, 40), y: y - rand(30, 130), vx: rand(-60, 40), vy: rand(-50, 10), gravity: 26, floor: y + rand(0, 8), life: rand(1.6, 3), size: pick([2, 2, 3]), wobble: 30 }, pick([0xf0e6cc, 0xd0c09c, 0xa89878]), false));
+    if (a.unit.sprite === 'bossFirst') fx.later(DOWNFALL * 0.9, () => fx.landing('kindle', a, FX.fire));
   }
 
   /** O corpo se desfaz em cinzas que o vento leva. */

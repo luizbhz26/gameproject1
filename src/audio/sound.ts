@@ -107,7 +107,7 @@ export class Sound {
   /** Calcula os sons aos poucos, para não travar a cena. */
   private warm(): void {
     const jobs: (() => void)[] = SFX_NAMES.flatMap((name) => Array.from({ length: variants(name) }, (_, v) => () => { this.sfx(name, v); }));
-    for (const place of ['ramparts', 'swamp', 'cathedral', 'abyss', 'fire'] as Place[]) jobs.push(() => { this.placeSound(place); });
+    for (const place of ['ramparts', 'swamp', 'cathedral', 'abyss', 'frost', 'grove', 'crypt', 'altar', 'fire'] as Place[]) jobs.push(() => { this.placeSound(place); });
     const next = () => { if (this.hall.warm()) setTimeout(next, 30); else { const job = jobs.shift(); if (job) { job(); setTimeout(next, 30); } } };
     setTimeout(next, 60);
   }

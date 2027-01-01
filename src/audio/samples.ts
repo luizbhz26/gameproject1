@@ -126,6 +126,10 @@ const SFX = {
   hitBone: (rng) => { const r = rattle(rng, 0.8, 20, 0.7), b = thump(150, 52, 0.12), n = hiss(rng, 0.8); return render(0.8, 0.75, (t, i) => (r[i] ?? 0) * 0.9 + b(t) * 0.8 + n(1300) * decay(t, 0.03)); },
   castBlood: (rng) => { const a = thump(70, 42, 0.09), b = thump(64, 38, 0.1), n = hiss(rng, 2.2); return render(0.7, 0.6, (t) => a(t) + (t > 0.24 ? b(t - 0.24) * 0.9 : 0) + n(420 + 300 * Math.sin(t * 40)) * swell(t, 0.42, 0.05) * 0.5); },
   hitBlood: (rng) => { const n = hiss(rng, 2.4), l = hiss(rng, 0.8, 'low'), b = thump(120, 46, 0.12); return render(0.6, 0.75, (t) => b(t) + n(900 + 700 * Math.sin(t * 95)) * decay(t, 0.09) * 1.1 + l(480) * decay(t, 0.12) * 0.7); },
+  castFrost: (rng) => { const m = partials([[1864, 0.5, 0.35], [2793, 0.35, 0.28], [4186, 0.2, 0.16]], rng), n = hiss(rng, 2.4); return render(0.8, 0.42, (t) => (m(t) * 0.45 + n(5200 - t * 3000) * 0.6) * swell(t, 0.4, 0.1)); },
+  hitFrost: (rng) => { const c = crackle(rng, 4200, 3), m = partials(steel(2600 + rng() * 500, rng, 0.16), rng), b = thump(150, 46, 0.14), n = hiss(rng, 0.8, 'high'); return render(0.9, 0.75, (t) => b(t) + m(t) * 0.2 + c(260 * decay(t, 0.2)) * 0.5 + n(5000) * decay(t, 0.05) * 0.5); },
+  castStorm: (rng) => { const a = new Wave(), n = hiss(rng, 1.6), c = crackle(rng, 3600, 3); return render(0.6, 0.45, (t) => (a.saw(58 + t * 60) * 0.3 + n(1800 + 3600 * t) * 0.6 + c(160) * 0.35) * swell(t, 0.4, 0.05)); },
+  hitStorm: (rng) => { const n = hiss(rng, 0.7), l = hiss(rng, 0.7, 'low'), b = thump(170, 30, 0.34), c = crackle(rng, 2600, 2); return render(1.5, 0.9, (t) => n(5200 * decay(t, 0.06) + 300) * decay(t, 0.045) * 1.8 + b(t) + l(420 * decay(t, 0.5) + 60) * decay(t, 0.4) * 1.2 * (0.7 + 0.3 * Math.sin(t * 46)) + c(90 * decay(t, 0.3)) * 0.3); },
   ultimate: (rng) => { const b = thump(110, 24, 0.9), n = hiss(rng, 0.7, 'low'), m = partials(bellPartials(65.4, 1.6), rng); return render(3, 0.95, (t) => b(t) * 1.4 + n(1600 * decay(t, 0.25) + 60) * decay(t, 0.5) * 1.1 + m(t) * 0.35); },
   // ---------- Dons ----------
   heal: (rng) => { const w = [[587.3, 0], [880, 0.09], [1174.7, 0.18]].map(([f, at]) => ({ o: new Wave(rng()), f, at })); return render(0.9, 0.35, (t) => w.reduce((s, { o, f, at }) => s + (t > at ? o.sine(f) * swell(t - at, 0.03, 0.2) : 0), 0)); },
@@ -176,7 +180,7 @@ function arpeggio(rng: Rng, notes: number[], gap: number, tail: number, peak: nu
 export type SfxName = keyof typeof SFX;
 export const SFX_NAMES = Object.keys(SFX) as SfxName[];
 /** Quantas versões de cada som evitam o efeito de metralhadora. */
-const VARIED = new Set<SfxName>(['swing', 'heave', 'blade', 'heavy', 'pierce', 'claw', 'magic', 'crit', 'bow', 'hurt', 'step', 'ash', 'hitFire', 'hitBlade', 'hitArrow', 'hitDark', 'hitBlood', 'hitBone', 'hitPoison', 'hitHoly']);
+const VARIED = new Set<SfxName>(['swing', 'heave', 'blade', 'heavy', 'pierce', 'claw', 'magic', 'crit', 'bow', 'hurt', 'step', 'ash', 'hitFire', 'hitBlade', 'hitArrow', 'hitDark', 'hitBlood', 'hitBone', 'hitPoison', 'hitHoly', 'hitFrost', 'hitStorm']);
 export const variants = (name: SfxName) => (VARIED.has(name) ? 3 : 1);
 export const makeSfx = (name: SfxName, variant = 0) => (SFX[name] as Maker)(seeded(name.length * 977 + name.charCodeAt(0) * 31 + variant * 7919));
 
@@ -221,6 +225,12 @@ export function makePlace(place: Place): Float32Array<ArrayBuffer> {
       + frogs.reduce((s, k) => { const u = t - k.at; return u > 0 && u < k.n * 0.24 ? s + Math.tanh(k.w.sine(k.f) * 4) * Math.max(0, Math.sin((u % 0.24) / 0.16 * Math.PI)) * 0.16 : s; }, 0),
     cathedral: (t) => a(170) * 0.9 + (hum[0].sine(65.4) + hum[1].sine(98.2) * 0.5 + hum[2].sine(131.1) * 0.25) * 0.045 * (0.5 + x(t)) + b(900 + 700 * y(t)) * x(t) ** 3 * 0.12 + drip(t) * 0.05,
     abyss: (t) => a(110 + 60 * x(t)) * 2 + hum[0].sine(41 + x(t) * 3) * 0.12 + c(14) * 0.12 + d(5) * 0.1,
+    // Vento fino, com rajadas que assobiam entre as pedras de gelo
+    frost: (t) => a(420 + 300 * x(t)) * 0.5 + b(1500 + 1500 * x(t) ** 2) * x(t) ** 2 * 0.5 + b(2900 + 500 * Math.sin(t * 1.7)) * y(t) ** 3 * 0.12,
+    // Folhas, madeira que range e um sopro de coruja
+    grove: (t) => a(340) * 0.35 + rain(3000) * 0.05 * (0.4 + y(t)) + hum[0].sine(74 + Math.sin(t * 5) * 3) * Math.max(0, Math.sin(t * 1.15)) ** 24 * 0.25 + hum[1].sine(392 - 20 * y(t)) * Math.max(0, Math.sin(t * 0.58 + 1)) ** 60 * 0.06 + c(7) * 0.05,
+    crypt: (t) => a(150) * 0.8 + hum[0].sine(55) * 0.03 * (0.5 + x(t)) + b(620 + 380 * y(t)) * x(t) ** 2 * 0.16 + drip(t) * 0.16 + d(2.5) * 0.08,
+    altar: (t) => a(210 + 120 * x(t)) * 0.8 + (hum[0].sine(49) + hum[1].sine(73.4) * 0.6 + hum[2].sine(196) * 0.12 * y(t)) * 0.05 + c(8) * 0.09 + b(1100 + 600 * y(t)) * y(t) ** 3 * 0.2,
     fire: (t) => a(420) * (0.35 + 0.3 * x(t * 3)) + c(16) * 0.16 + d(9) * 0.15,
   };
   const long = render(LOOP + SEAM, 1, (t) => make[place](t)), n = LOOP * RATE, s = SEAM * RATE, out = long.slice(0, n);

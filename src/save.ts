@@ -1,7 +1,7 @@
 import { HERO_IDS, MAX_PARTY, type HeroId } from './data';
 import { allNodes, newSave, spentPoints, totalPoints, type Save, type Talents } from './engine';
 import { LEGACY, LEGACY_IDS, type Legacy } from './legacy';
-import { BAG_SIZE, LEGENDARY, SLOTS, parseItem, type Item } from './gear';
+import { BAG_SIZE, LEGENDARY, SLOTS, canWear, parseItem, type Item } from './gear';
 
 const KEY = 'gameproject1.save';
 
@@ -45,7 +45,7 @@ export function parseSave(raw: string): Save | null {
     const gear: Save['gear'] = {};
     for (const id of HERO_IDS) for (const slot of SLOTS) {
       const item = levels[id] === undefined ? null : readItem(data.gear?.[id]?.[slot]);
-      if (item?.slot === slot) (gear[id] ??= {})[slot] = item;
+      if (item?.slot === slot && canWear(item, id)) (gear[id] ??= {})[slot] = item;
     }
     const bag = (Array.isArray(data.bag) ? data.bag : []).map(readItem).filter((i: Item | null): i is Item => i !== null).slice(0, BAG_SIZE);
     const autoSalvage = Number.isInteger(data.autoSalvage) && data.autoSalvage >= -1 && data.autoSalvage < LEGENDARY ? data.autoSalvage : -1;

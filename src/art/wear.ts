@@ -1,7 +1,7 @@
 // Adereços e ombreiras, por camada: atrás do corpo, sobre o tronco, em volta do pescoço (`mid`) e por cima de tudo.
 import { mix, type Color } from './pix';
 import { as, darker, mat, type Bone, type Mat, type Pt } from './body';
-import { BLACK, BONE, BROWN, DARK, GOLD, GREY, IRON, MOSS, RUST, STONE, TAN, VOID, WHITE, WOOD, type Prop, type Shoulder } from './looks';
+import { BLACK, BONE, BROWN, DARK, GOLD, GREY, ICE, IRON, MOSS, RUST, STONE, TAN, VOID, WHITE, WOOD, type Prop, type Shoulder } from './looks';
 import { candle, chain, feather, fire, frame, horn, lantern, leather, lerp, metalOf, skull, strand, type Joints, type Kit } from './rig';
 import { halo } from './heads';
 
@@ -434,7 +434,77 @@ const PROPS: Record<Prop, Piece> = {
     body(k, { T }) { const { art } = k, b = k.look.bulk, [x, y] = T(3.6 * b, -0.6); art.part((p) => { art.tube(p, [[x, y - 1, 1.9], [x, y - 2.6, 2.1]], TAN); art.line(p, [x - 1.8, y - 0.8], [x + 1.8, y - 0.8], TAN.tones[0]); }); art.part((p) => { art.line(p, [x - 4, y], [x - 5, y - 8], IRON.tones[3], 1.2); art.line(p, [x - 5.4, y - 1.6], [x - 3, y - 1.4], GOLD.tones[3]); }); },
   },
   // Só para feras (ver `figures.ts`).
-  collar: {}, sacs: {}, mane: {},
+  collar: {}, mane: {}, horns: {},
+  sacs: {
+    back(k, { C }) { const { art, look, t } = k; for (const [i, [x, y, r]] of ([[-8, 10, 4], [-11, 4, 3.4], [-7, -1, 3]] as const).entries()) { const s = r + Math.sin(t * 2 + i * 2) * 0.4; art.part((p) => { art.blob(p, ...C(x, y), s, mat(mix(look.glow, 0x203010, 0.45))); art.dot(p, C(x - 1, y + 1), look.glow, 1.8, 1.8); }); } },
+  },
+
+  // ---------- Zonas profundas e ascensões ----------
+  icicles: {
+    back(k, { C }) { for (const [x, y, tx, ty] of [[-5, 9, -13, 22], [-6, 5, -18, 13], [-3, 11, -5, 25]] as const) horn(k, C, [x, y], [tx, ty], 0, 2.1, darker(ICE, 0.12)); },
+    mid(k, { near, far }) { for (const [q, n] of [[far, 2], [near, 4]] as const) for (let i = 0; i < n; i++) horn(k, (x, y) => [q[0] + x, q[1] + y], [-3 + i * 2, 1], [-3.4 + i * 2.2, -5 - (i * 7) % 4], 0, 1, ICE); },
+  },
+  /** Leque de braços mortos, cada um com sua pena. */
+  hands: {
+    back(k, { C }) {
+      const { art, t, look } = k;
+      for (const [i, [x, y]] of ([[-27, -2], [-29, 12], [-24, 25], [-14, 35], [-1, 39], [11, 34]] as const).entries()) {
+        const w = Math.sin(t * 1.6 + i * 1.3) * 1.6, e = C(x * 0.56 - 3, y * 0.5 + 9 + w * 0.5), q = C(x + w, y + Math.cos(t * 1.3 + i) * 1.4), m = darker(BONE, i % 2 ? 0.3 : 0.1);
+        art.part((p) => art.tube(p, [[...C(-4, 7), 1.5], [...e, 1]], m)); art.part((p) => { art.blob(p, ...e, 1.6, m); art.tube(p, [[...e, 0.9], [...q, 0.8]], m); });
+        art.part((p) => { art.blob(p, ...q, 1.7, m); for (let f = -1; f < 2; f++) art.line(p, q, [q[0] + f * 1.9 + Math.sign(x) * 1.2, q[1] + 3.8], m.tones[4]); });
+        if (i % 2) art.part((p) => { art.line(p, [q[0] + 2, q[1] - 3], [q[0] - 2, q[1] + 8], WHITE.tones[4]); art.tube(p, [[q[0] - 0.4, q[1] + 4, 0.8], [q[0] - 2.4, q[1] + 9, 1.5]], WHITE); }); else { art.part((p) => art.panel(p, [[q[0] - 3, q[1] + 3], [q[0] + 3, q[1] + 4], [q[0] + 2.4, q[1] + 9], [q[0] - 3, q[1] + 8.4]], WHITE)); art.line(k.pix, [q[0] - 1.6, q[1] + 6], [q[0] + 1.6, q[1] + 6.4], look.glow); }
+      }
+    },
+  },
+  /** Rostos pendurados na cintura e nos ombros. */
+  masks: {
+    body(k, { T }) {
+      const { art, look } = k, b = look.bulk, tones = [mat(0xd0b8a0), mat(0xa88c70), mat(0xc4b494)];
+      for (const [i, [x, l]] of ([[-5 * b, 4], [-1.4 * b, 6.4], [2.6 * b, 4.4]] as const).entries()) {
+        const [a, y] = strand(k, T(x, 0.6), l, 0.5, BROWN, i * 1.7, 0.5), m = tones[i];
+        art.part((p) => art.panel(p, [[a - 2, y + 1], [a + 2, y + 1], [a + 2, y - 2.4], [a, y - 4.6], [a - 2, y - 2.4]], m));
+        art.part((p) => { art.dot(p, [a - 0.8, y - 0.8], VOID, 0.9, 1); art.dot(p, [a + 1, y - 0.8], VOID, 0.9, 1); art.dot(p, [a + 0.2, y - 2.8], VOID, i === 1 ? 1 : 1.8, i === 1 ? 1.6 : 0.8); });
+      }
+    },
+  },
+  /** Raios que saltam entre os ombros, a arma e o chão. */
+  storm: {
+    top(k, { near, hand, C }) {
+      const { art, pix, look, t } = k, step = Math.floor(t * 11);
+      for (const [i, [a, b]] of ([[near, hand], [C(-8, 12), near], [C(-9, -2), C(-13, -18)]] as const).entries()) {
+        if ((step * 7 + i * 5) % 9 > 3) continue;
+        let q: Pt = [a[0], a[1]];
+        for (let s = 1; s <= 5; s++) { const u = s / 5, j = s === 5 ? 0 : (((step * 31 + s * 17 + i * 11) % 9) - 4) * 0.9, n: Pt = [lerp(a[0], b[0], u) + j, lerp(a[1], b[1], u) - j * 0.6]; art.line(pix, q, n, s % 2 ? 0xffffff : look.glow); q = n; }
+      }
+    },
+  },
+  smoke: {
+    back(k, { C }) {
+      const { art, look, t } = k;
+      for (let i = 0; i < 12; i++) { const u = (t * 0.28 + i / 12) % 1, side = i % 3 - 1, [x, y] = C(-7 + side * 4, 4 + (i % 4) * 4); art.orb(x - u * (7 + k.lag * 2) - k.walk * u * 15 + Math.sin(t * 2 + i * 2) * 2 * u, y + u * 20, 2 + u * 3.6 * (1 - u * 0.5), mix(u < 0.14 ? look.glow : 0x6a6268, 0x242028, Math.min(1, u * 1.1))); }
+    },
+  },
+  briars: {
+    mid(k, { C }) {
+      const { art } = k, b = k.look.bulk, m = as(mat(0x5a3430), 'bark');
+      for (const [y, d] of [[9, -5], [3, 5], [-2, -3]]) { art.part((p) => art.tube(p, [[...C(-5.6 * b, y), 0.9], [...C(0, y + d * 0.5), 1], [...C(5.4 * b, y + d), 0.9]], m)); for (let i = 0; i < 4; i++) { const u = i / 3, [x, h] = C(lerp(-5, 5, u) * b, y + d * u); art.part((p) => art.line(p, [x, h], [x + (i % 2 ? 1 : -1), h + (i % 2 ? 2.6 : -2.4)], m.tones[4])); } }
+    },
+  },
+  /** Partículas que sobem de quem veste um conjunto inteiro ou ascendeu. */
+  aura: {
+    back(k, { pelvis }) {
+      const { art, pix, look, t } = k, c = look.flare ?? look.glow;
+      for (let i = 0; i < 12; i++) { const u = (t * (0.3 + (i % 3) * 0.08) + i * 0.37) % 1, x = pelvis[0] + Math.sin(i * 2.4 + t * 0.8) * (17 - u * 7), y = 3 + u * 62; art.dot(pix, [x, y], u < 0.3 ? 0xffffff : mix(c, 0x201828, Math.max(0, u - 0.55) * 1.6), i % 3 ? 1 : 1.5, u < 0.5 ? 2.4 : 1.2); }
+    },
+  },
+  /** Cauda de lobo. */
+  brush: {
+    back(k, { T }) { const { art, look } = k, o = T(-3, 0), sw = Math.sin(k.t * 2.2) * 2; art.part((p) => art.tube(p, [[...o, 2], [o[0] - 7 - k.lag, o[1] - 5, 3.2], [o[0] - 13 - k.lag * 1.5 - k.walk * 4, o[1] - 13 + sw * 0.4 + k.walk * 5, 3.4], [o[0] - 17 - k.lag * 2 - k.walk * 7, o[1] - 21 + sw + k.walk * 9, 0.5]], look.skin)); },
+  },
+  /** Pira que arde nas costas. */
+  pyreback: {
+    back(k, { C }) { const grow = 1 + k.rage * 0.5; for (const [x, y, s] of [[-12, 1, 15], [-9, 8, 21], [-5, 13, 25], [-14, -6, 12], [1, 14, 17]] as const) { const [a, b] = C(x, y); fire(k, a, b, s * grow, k.look.glow, 7); } },
+  },
 };
 
 const WRAP = as(mat(0x9a8c78), 'fur');

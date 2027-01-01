@@ -9,7 +9,7 @@ type Key = readonly [number, number, number, number, number, number, number?];
 /** Trecho do meio de um gesto; o começo e o fim são sempre a postura de repouso. */
 type Move = readonly Key[];
 
-const HEAVY = new Set<Weapon>(['greatsword', 'axe', 'cleaver', 'hammer', 'gavel', 'shovel', 'anchor', 'bell']);
+const HEAVY = new Set<Weapon>(['greatsword', 'axe', 'cleaver', 'hammer', 'gavel', 'shovel', 'anchor', 'bell', 'key']);
 export const twoHanded = (w: Weapon) => HEAVY.has(w) || w === 'scythe';
 
 const TAU = Math.PI * 2;
@@ -102,7 +102,8 @@ const FATES: Record<string, Death> = {
   knight: 'vigil', priestess: 'kneel', pyromancer: 'crumple', huntress: 'back', necromancer: 'vigil', executioner: 'kneel',
   archer: 'back', hanged: 'crumple', witch: 'kneel', drowned: 'back', acolyte: 'kneel', sentinel: 'vigil', bellringer: 'crumple',
   ashborn: 'crumple', demon: 'back', gravedigger: 'kneel', pyreknight: 'vigil',
-  bossKing: 'vigil', bossWitch: 'kneel', bossSeraph: 'crumple', bossDemon: 'back',
+  bossKing: 'vigil', bossWitch: 'kneel', bossSeraph: 'crumple', bossDemon: 'back', bossFrost: 'vigil', bossBeast: 'crumple', bossScribe: 'crumple', bossFirst: 'kneel',
+  widow: 'kneel', rimeguard: 'vigil', maskwitch: 'back', woodwose: 'vigil', mourner: 'kneel', mason: 'back', cinderlord: 'kneel', pikeman: 'vigil', seer: 'kneel', torchbearer: 'back',
 };
 /** `hurled`: morreu de um golpe crítico, que joga para trás quem é pequeno. */
 export function deathOf(sprite: string, hurled: boolean, roll: number): Death {

@@ -36,9 +36,9 @@ describe('movimentos', () => {
     }
     for (let m = 0; m < 3; m++) expect(keys(0.43, feralKeys(m))[1]).toBeGreaterThan(6);
   });
-  it('os quatro chefes entram e morrem cada um a seu modo, e estão de pé quando a luta começa', () => {
+  it('cada chefe entra a seu modo, as mortes variam, e estão de pé quando a luta começa', () => {
     const bosses = ZONES.map((z) => z.boss.sprite);
-    expect(new Set(bosses.map((b) => ENTRANCES[b].kind)).size).toBe(4);
+    expect(new Set(bosses.map((b) => ENTRANCES[b].kind)).size).toBe(ZONES.length);
     expect(new Set(bosses.map((b) => deathOf(b, true, 0))).size).toBe(4);
     for (const b of bosses) {
       const e = ENTRANCES[b];

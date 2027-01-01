@@ -6,7 +6,7 @@ import { ASH, BONE, BROWN, DEMON, GOLD, IRON, MOSS, SKIN, VOID, type Look } from
 import { IDLE, bow, shield, weapon } from './arms';
 import { castKeys, feralKeys, strikeKeys, twoHanded, type Death, type Gesture } from './moves';
 import { drawHead } from './heads';
-import { chain, clamp, ease, fire, frame, joint, keys, lerp, reach, strand, type Frame, type Joints, type Kit } from './rig';
+import { chain, clamp, ease, fire, frame, horn, joint, keys, lerp, reach, strand, type Frame, type Joints, type Kit } from './rig';
 import { pauldron, wear } from './wear';
 
 export { LOOKS, isRanged, lookFor, type Look } from './looks';
@@ -525,7 +525,7 @@ export class Figure {
 
   private wings(C: Frame, t: number, effort: number, kit: Kit) {
     const { art, look } = this;
-    const feathers = look.head === 'halo', { rage } = kit;
+    const holy = look.head === 'halo', feathers = holy || look.head === 'corvid', { rage } = kit;
     const skin = feathers ? look.body : look.skin === DEMON ? darker(DEMON, 0.2) : darker(look.cloth, 0.2);
     // Par de baixo, recolhido
     if (feathers) for (let i = 7; i >= 0; i--) {
@@ -557,7 +557,7 @@ export class Figure {
       if (!feathers && (look.scale > 1.5 || rage)) for (const e of tips.slice(0, 4)) art.line(this.pix, [lerp(elbow[0], e[0], 0.25), lerp(elbow[1], e[1], 0.25)], [lerp(elbow[0], e[0], back ? 0.6 : 0.9), lerp(elbow[1], e[1], back ? 0.6 : 0.9)], look.glow, 1 + rage * 0.5);
       if (!back && rage && !feathers) for (const e of tips.slice(0, 3)) fire(kit, e[0], e[1], 11 * rage, look.glow, 4);
       // Olhos que se abrem entre as penas, cada um no seu tempo
-      if (feathers && !back) for (const [i, [u, d]] of ([[0.2, 7], [0.42, 12], [0.6, 6], [0.78, 13], [0.95, 7]] as const).entries()) {
+      if (holy && !back) for (const [i, [u, d]] of ([[0.2, 7], [0.42, 12], [0.6, 6], [0.78, 13], [0.95, 7]] as const).entries()) {
         const at: Pt = u < 0.5 ? [lerp(root[0], elbow[0], u * 2), lerp(root[1], elbow[1], u * 2) - d] : [lerp(elbow[0], tips[0][0] + 10, u * 2 - 1), lerp(elbow[1], tips[0][1], u * 2 - 1) - d];
         const open = Math.max(rage, clamp(Math.sin(t * 0.7 + i * 1.7) * 3 + 1.4)) * 1.7;
         art.part((p) => {
@@ -577,7 +577,7 @@ export class Figure {
     const { look, art } = this;
     const { time: t, walk, attack: atk } = pose;
     const kit: Kit = { art, pix: this.pix, look, t, ...this.trail(0, pose), rage: clamp(pose.rage ?? 0) };
-    const has = (p: 'collar' | 'sacs' | 'mane') => look.props?.includes(p), fall = ease(pose.fall ?? 0);
+    const has = (p: 'collar' | 'sacs' | 'mane' | 'horns') => look.props?.includes(p), fall = ease(pose.fall ?? 0);
     const m = look.body, back = darker(m, 0.42);
     const stride = t * 10;
     const [pounce, thrust, rear] = atk >= 0 ? keys(atk, feralKeys(pose.move)) : pose.cast >= 0 ? keys(pose.cast, [[0, 0, 0, 0], [0.4, -0.7, -5, 0], [1, 0, 0, 0]]) : [0, 0, 0];
@@ -659,10 +659,18 @@ export class Figure {
       chain(kit, [n[0] + 2.4, n[1] - 5], end, 1);
     }
     const S = frame(skull, -up * 0.2);
+    if (has('horns')) horn(kit, S, [1.6, 3], [9, 21], -4, 1.5, darker(BONE, 0.3), 3);
     art.part((p) => art.tube(p, [[...S(0, 0.6), 4.2], [...S(4.4, 0.2), 2.9], [...S(8, -0.4), 1.9], [...S(10.6, -0.6), 1.5]], m));
     art.part((p) => { for (let i = 0; i < 4; i++) art.dot(p, S(4.8 + i * 1.7, -2), BONE.tones[4], 1, i === 2 ? 2 : 1.4); art.dot(p, S(11, 0.6), VOID, 1, 1); });
     if (!has('sacs')) for (const [x, k] of [[-0.6, back], [-2.6, m]] as const) art.part((p) => art.panel(p, [S(x - 1.4, 3), S(x + 2, 3.6), S(x - 3.4, 9.4)], k));
     art.part((p) => { art.line(p, S(1.6, 2.4), S(5, 1.6), m.tones[0]); art.dot(p, S(2.6, 1.6), look.glow, 1.8, 1); });
+    if (has('horns')) {
+      // Galhada e crânio à mostra
+      art.part((p) => art.panel(p, [S(0, 3.4), S(5, 2.8), S(11.4, 0.6), S(11, -1.6), S(5, -1.4), S(1, -0.4)], BONE));
+      art.part((p) => { art.dot(p, S(3, 1.2), VOID, 2, 1.8); art.dot(p, S(3.2, 1.2), look.glow, 1, 1); art.dot(p, S(10, -0.2), VOID, 1.4, 1); });
+      horn(kit, S, [-1.6, 3], [-7, 24], 5, 1.8, BONE, 4);
+      for (const [x, l] of [[0.4, 8], [0.8, 11]]) strand(kit, [lerp(rump[0], chest[0], x), lerp(rump[1], chest[1], x) - 3], l, 1, MOSS, x * 9);
+    }
     if (has('sacs')) {
       // Boca de lampreia
       art.part((p) => { art.tube(p, [[...S(5.6, -0.4), 4.2], [...S(9, -1), 5.4 + up]], m); });

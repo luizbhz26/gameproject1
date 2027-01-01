@@ -1,5 +1,6 @@
 // Equipamentos: conteúdo e regras puras dos itens. O engine cuida de quando caem e de quem usa.
-import { STAGES_PER_ZONE, ZONES, type Effect, type HeroId, type Mods, type Skill, type SkillFx } from './data';
+import { HERO_IDS, STAGES_PER_ZONE, ZONES, type Effect, type HeroId, type Mods, type Skill, type SkillFx } from './data';
+import { CLASS_SETS, type ClassSet, type SetPiece } from './sets';
 
 export const SLOTS = ['weapon', 'armor', 'relic'] as const;
 export type Slot = (typeof SLOTS)[number];
@@ -24,7 +25,7 @@ export const RARITIES: RarityDef[] = [
 ];
 export const LEGENDARY = RARITIES.length - 1;
 export const MAX_PLUS = 10;
-export const BAG_SIZE = 40;
+export const BAG_SIZE = 60;
 
 export interface Item {
   id: number;
@@ -33,8 +34,10 @@ export interface Item {
   /** Fase em que caiu: define a força do atributo principal. */
   level: number;
   plus: number;
-  /** Índice do epíteto; em lendários, a zona de origem. */
+  /** Índice do epíteto; em lendários, a zona de origem; em peças de classe, o conjunto. */
   name: number;
+  /** Peça de classe: só este herói pode vestir. */
+  hero?: HeroId;
   mods: Partial<Mods>;
   locked: boolean;
 }
@@ -67,8 +70,39 @@ export const LEGENDS: { color: number; items: Record<Slot, Legend> }[] = [
     armor: { name: 'Pele de Magma', skill: one('Crosta Ardente', 'fire', 18, { do: 'shield', to: 'self', power: 0.12 }, { do: 'status', to: 'enemies', status: 'burn', value: 0.3, time: 5 }) },
     relic: { name: 'Primeira Centelha', skill: one('Centelha', 'fire', 20, { do: 'status', to: 'allies', status: 'haste', value: 0.15, time: 6 }) },
   } },
+  { color: 0x8ce4ff, items: {
+    weapon: { name: 'Dente do Degelo', skill: one('Golpe Branco', 'frost', 16, { do: 'damage', to: 'enemy', power: 2.6 }, { do: 'status', to: 'enemy', status: 'stun', value: 0, time: 1 }) },
+    armor: { name: 'Pele de Bjarn', skill: one('Gelo Velho', 'frost', 18, { do: 'shield', to: 'self', power: 0.14 }, { do: 'status', to: 'enemies', status: 'weaken', value: 0.12, time: 5 }) },
+    relic: { name: 'Última Neve', skill: one('Silêncio Branco', 'frost', 19, { do: 'status', to: 'enemies', status: 'weaken', value: 0.2, time: 5 }) },
+  } },
+  { color: 0xff5470, items: {
+    weapon: { name: 'Presa de Senna', skill: one('Mordida da Irmã', 'blood', 15, { do: 'damage', to: 'enemy', power: 2.2, drain: 0.4 }, { do: 'status', to: 'enemy', status: 'bleed', value: 0.5, time: 5 }) },
+    armor: { name: 'Casaco de Rostos', skill: one('Trocar de Rosto', 'dark', 18, { do: 'cleanse', to: 'self' }, { do: 'heal', to: 'self', power: 3.4 }) },
+    relic: { name: 'Máscara que Sorri', skill: one('Riso Alheio', 'dark', 18, { do: 'status', to: 'enemies', status: 'vulnerable', value: 0.14, time: 5 }) },
+  } },
+  { color: 0xe8dca8, items: {
+    weapon: { name: 'Pena de Corvane', skill: one('Riscar', 'bone', 16, { do: 'damage', to: 'enemies', power: 0.6, hits: 3 }) },
+    armor: { name: 'Toga de Mil Mãos', skill: one('Mãos Emprestadas', 'bone', 18, { do: 'shield', to: 'allies', power: 0.1 }, { do: 'rush', to: 'self', time: 1 }) },
+    relic: { name: 'Índice dos Mortos', skill: one('Consulta', 'dark', 20, { do: 'rush', to: 'allies', time: 1.6 }) },
+  } },
+  { color: 0xfff0b0, items: {
+    weapon: { name: 'Primeira Lâmina', skill: one('Antes do Fogo', 'holy', 16, { do: 'damage', to: 'enemies', power: 1.9 }) },
+    armor: { name: 'Ossos de Vhar', skill: one('Lenha Antiga', 'fire', 19, { do: 'heal', to: 'allies', power: 1.2 }, { do: 'shield', to: 'allies', power: 0.06 }) },
+    relic: { name: 'Coração Aceso', skill: one('Reacender', 'fire', 20, { do: 'status', to: 'allies', status: 'rally', value: 0.18, time: 7 }) },
+  } },
 ];
-export const legendOf = (item: Item): Legend | null => (item.rarity === LEGENDARY ? LEGENDS[item.name].items[item.slot] : null);
+export const legendOf = (item: Item): Legend | null => (item.rarity === LEGENDARY && !item.hero ? LEGENDS[item.name].items[item.slot] : null);
+
+// ---------- Conjuntos de classe ----------
+
+export const canWear = (item: Item, hero: HeroId) => !item.hero || item.hero === hero;
+export const setOf = (item: Item): ClassSet | null => (item.hero ? CLASS_SETS[item.hero][item.name] : null);
+export const pieceOf = (item: Item): SetPiece | null => setOf(item)?.items[item.slot] ?? null;
+/** Conjuntos em uso e quantas peças de cada. */
+export function activeSets(gear: Gear = {}): { set: ClassSet; count: number }[] {
+  const sets = SLOTS.map((s) => gear[s] && setOf(gear[s])).filter((s): s is ClassSet => !!s);
+  return [...new Set(sets)].map((set) => ({ set, count: sets.filter((s) => s === set).length }));
+}
 
 // ---------- Nomes ----------
 
@@ -79,7 +113,7 @@ const EPITHETS = [
 const WEAPON_NOUN: Record<HeroId, string> = { knight: 'Espada', priestess: 'Turíbulo', pyromancer: 'Chama', huntress: 'Arco', necromancer: 'Foice', executioner: 'Machado' };
 
 export const itemName = (item: Item, hero?: HeroId) =>
-  legendOf(item)?.name ?? `${item.slot === 'weapon' && hero ? WEAPON_NOUN[hero] : SLOT_NAMES[item.slot]} ${EPITHETS[item.name]}`;
+  pieceOf(item)?.name ?? legendOf(item)?.name ?? `${item.slot === 'weapon' && hero ? WEAPON_NOUN[hero] : SLOT_NAMES[item.slot]} ${EPITHETS[item.name]}`;
 
 // ---------- Força ----------
 
@@ -105,7 +139,13 @@ export const MOD_KEYS: Record<Slot, (keyof Mods)[]> = {
 export function itemScore(item: Item): number {
   let score = mainValue(item);
   for (const [key, , high] of AFFIXES[item.slot]) score += ((item.mods[key] ?? 0) / high) * 0.05;
-  return score + (item.rarity === LEGENDARY ? 0.15 : 0);
+  return score + (item.hero ? 0.12 : item.rarity === LEGENDARY ? 0.15 : 0);
+}
+
+/** Nota de um item para quem já veste o resto: peças que se completam valem mais. */
+export function fitScore(item: Item, gear: Gear = {}): number {
+  const set = setOf(item);
+  return itemScore(item) + (set ? SLOTS.filter((s) => s !== item.slot && gear[s] && setOf(gear[s]) === set).length * 0.12 : 0);
 }
 
 export const upgradeCost = (item: Item) => Math.ceil(RARITIES[item.rarity].upgrade * 1.35 ** item.plus);
@@ -126,17 +166,31 @@ export const DROPS: Record<DropKind, { chance: number; weights: number[] }> = {
   firstBoss: { chance: 1, weights: [0, 0, 70, 24, 6] },
 };
 
-export function rollItem(kind: DropKind, stage: number, id: number, rng: () => number, luck = 1): Item | null {
+export function rollItem(kind: DropKind, stage: number, id: number, rng: () => number, luck = 1, owned: readonly HeroId[] = []): Item | null {
   const { chance, weights } = DROPS[kind];
   if (rng() >= chance * luck) return null;
   let roll = rng() * weights.reduce((a, b) => a + b, 0);
   let rarity = weights.findIndex((w) => (roll -= w) < 0);
   if (rarity < 0) rarity = weights.length - 1;
-  return makeItem(rarity, stage, id, rng);
+  const item = makeItem(rarity, stage, id, rng);
+  return rarity >= CLASS_RARITY && owned.length && rng() < CLASS_CHANCE ? bind(item, owned[Math.floor(rng() * owned.length)], Math.floor(rng() * 3)) : item;
 }
 
-export function makeItem(rarity: number, stage: number, id: number, rng: () => number): Item {
-  const slot = SLOTS[Math.floor(rng() * SLOTS.length)];
+/** Peças de classe começam nesta raridade e são esta fração dos itens bons. */
+export const CLASS_RARITY = 2;
+const CLASS_CHANCE = 0.4;
+const bind = (item: Item, hero: HeroId, index: number): Item => ({ ...item, hero, name: index });
+
+/** Fragmentos para forjar uma peça de classe escolhida, e as chances de cada raridade. */
+export const FORGE_COST = 60;
+export const FORGE_ODDS = [0, 0, 66, 28, 6];
+export function forgeItem(hero: HeroId, index: number, slot: Slot, stage: number, id: number, rng: () => number): Item {
+  let roll = rng() * FORGE_ODDS.reduce((a, b) => a + b, 0);
+  const rarity = Math.max(CLASS_RARITY, FORGE_ODDS.findIndex((w) => (roll -= w) < 0));
+  return bind(makeItem(rarity, stage, id, rng, slot), hero, index);
+}
+
+export function makeItem(rarity: number, stage: number, id: number, rng: () => number, slot: Slot = SLOTS[Math.floor(rng() * SLOTS.length)]): Item {
   const pool = [...AFFIXES[slot]];
   const mods: Partial<Mods> = {};
   for (let i = 0; i < RARITIES[rarity].affixes; i++) {
@@ -149,15 +203,16 @@ export function makeItem(rarity: number, stage: number, id: number, rng: () => n
 
 /** Lê um item salvo; null se algum campo não fizer sentido. */
 export function parseItem(raw: unknown): Item | null {
-  const r = raw as Item;
+  const r = raw as Item, bound = r?.hero !== undefined;
   const int = (v: unknown, min: number, max: number): v is number => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
   if (!r || typeof r !== 'object' || !SLOTS.includes(r.slot) || !int(r.id, 1, Number.MAX_SAFE_INTEGER) || !int(r.rarity, 0, LEGENDARY)
-    || !int(r.level, 1, 1e6) || !int(r.plus, 0, MAX_PLUS) || !int(r.name, 0, (r.rarity === LEGENDARY ? LEGENDS : EPITHETS).length - 1)) return null;
+    || !int(r.level, 1, 1e6) || !int(r.plus, 0, MAX_PLUS) || !int(r.name, 0, (bound ? 3 : (r.rarity === LEGENDARY ? LEGENDS : EPITHETS).length) - 1)
+    || (bound && (!HERO_IDS.includes(r.hero!) || r.rarity < CLASS_RARITY))) return null;
   const mods: Partial<Mods> = {};
   for (const [key, , high] of AFFIXES[r.slot]) {
     const v = r.mods?.[key];
     if (typeof v === 'number' && v > 0) mods[key] = Math.min(v, high);
   }
-  return { id: r.id, slot: r.slot, rarity: r.rarity, level: r.level, plus: r.plus, name: r.name, mods, locked: r.locked === true };
+  return { id: r.id, slot: r.slot, rarity: r.rarity, level: r.level, plus: r.plus, name: r.name, ...(bound && { hero: r.hero }), mods, locked: r.locked === true };
 }
 

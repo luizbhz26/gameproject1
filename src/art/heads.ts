@@ -1,7 +1,7 @@
 // Cabeças: elmos, capuzes, máscaras e rostos. Origem no centro do crânio, olhando para a direita.
 import { mix, type Pix } from './pix';
 import { as, darker, mat, type Bone, type Mat } from './body';
-import { ASH, BONE, BROWN, CRIMSON, GOLD, GREY, IRON, MOSS, RUST, STONE, TAN, VOID, WHITE, type Head } from './looks';
+import { ASH, BLACK, BONE, BROWN, CRIMSON, GOLD, GREY, ICE, IRON, MOSS, RUST, STONE, TAN, VOID, WHITE, type Head } from './looks';
 import { bell, candle, fire, frame, horn, lerp, metalOf, strand, type Frame, type Kit } from './rig';
 
 /** Olhos em brasa. Na fúria, crescem e deixam rastro. */
@@ -381,13 +381,131 @@ const DRAW: Record<Head, (k: Kit, H: Frame) => void> = {
     art.part((p) => { for (let i = 0; i < 5; i++) { art.dot(p, H(0.4 + i * 1.4, -1), BONE.tones[4], 0.7, i % 2 ? 1 : 2.4); if (i % 2) art.dot(p, H(1 + i * 1.1, -2.8 - gape), BONE.tones[3], 0.7, 1.8); } });
     horn(k, H, [-3.4, 0.6], [-11, 1.4], -2.6, 1.7, BONE); horn(k, H, [-2.8, 4], [-11, 19], 6, 2.8, BONE);
   },
+  /** Elmo feito do crânio de um dragão jovem. */
+  wyrm(k, H) {
+    const { art, look } = k;
+    horn(k, H, [0, 5], [-9, 14], 2, 1.5, darker(BONE, 0.34));
+    plateHelm(k, H, look.body);
+    art.part((p) => { art.flat(p, [H(-0.6, 1.6), H(5.6, 1.2), H(5.4, -1), H(-0.4, -1)], VOID); eyes(k, p, H, 0.3, 0.8, 4.2); for (let i = 0; i < 3; i++) art.line(p, H(1 + i * 1.5, -2.6), H(1.1 + i * 1.4, -5.6), VOID); });
+    art.part((p) => art.panel(p, [H(-6, 1), H(-5.4, 6.4), H(-1, 9), H(5, 7), H(10.6, 4), H(11.4, 2), H(5, 2), H(0, 2.4)], BONE));
+    art.part((p) => { art.flat(p, [H(0.4, 5.8), H(3.6, 5.2), H(2.8, 3.6), H(0.6, 4)], VOID); art.dot(p, H(1.8, 4.8), look.glow, 1.4, 1.2); art.dot(p, H(9.4, 3.8), VOID, 1.4, 1); for (let i = 0; i < 5; i++) art.dot(p, H(4 + i * 1.6, 1.4), BONE.tones[4], 0.8, i % 2 ? 1.2 : 2.4); art.line(p, H(-4, 7), H(4, 7.2), BONE.tones[4]); });
+    horn(k, H, [-3.4, 6], [-15, 13], 4, 2.2, BONE); horn(k, H, [-4.6, 3], [-12, 4], 2, 1.5, darker(BONE, 0.1));
+  },
+  /** Coroa de espinhos sobre o véu rasgado. */
+  briar(k, H) {
+    const { art } = k, thorn = as(mat(0x5a3430), 'bark');
+    veil(k, H, darker(k.look.cloth, 0.15), 15);
+    maiden(k, H, 'tears'); wimple(k, H, k.look.body);
+    for (const [y, bow] of [[4.2, 0.8], [5.4, -0.8]]) art.part((p) => art.tube(p, [[...H(-5.6, y - 1.4), 0.9], [...H(-1, y + bow), 1.1], [...H(5.2, y - 0.8), 0.9]], thorn));
+    for (const [x, y, a, b] of [[-5, 4, -8.4, 7], [-2.6, 6, -4, 11], [0.6, 6.2, 1.2, 11.4], [3.6, 5.4, 6, 9.6], [5, 3.8, 8.4, 5.4]]) horn(k, H, [x, y], [a, b], 0.3, 0.8, thorn);
+    art.part((p) => { art.line(p, H(3, 3.6), H(3.2, 1.8), CRIMSON.tones[3]); art.line(p, H(-0.4, 3.6), H(-0.6, 2.4), CRIMSON.tones[3]); });
+  },
+  /** Respirador de mineiro e chapéu de abas queimadas. */
+  soot(k, H) {
+    const { art, look } = k;
+    cowl(k, H, darker(look.cloth, 0.2));
+    art.part((p) => art.panel(p, [H(-0.8, 3), H(5, 2.8), H(5.6, -2), H(3.6, -5.6), H(-0.4, -5)], look.trim));
+    art.part((p) => { for (const [x, y] of [[4.6, -3.4], [1, -4.6]]) { art.blob(p, ...H(x, y), 2.3, IRON); art.dot(p, H(x + 0.2, y), look.glow, 1.4, 1.4); } });
+    art.part((p) => { art.flat(p, [H(0, 2), H(2.4, 2), H(2.4, 0), H(0, 0)], look.glow); art.flat(p, [H(3.6, 2), H(5.2, 1.8), H(5, 0), H(3.6, 0)], look.glow); art.dot(p, H(0.8, 1.4), 0xfff6d8); });
+    art.part((p) => art.panel(p, [H(-4.4, 4), H(-4.8, 11), H(3.6, 11.8), H(4, 4.4)], BLACK));
+    art.part((p) => art.panel(p, [H(-10, 4), H(-5, 5.6), H(0, 5.6), H(5, 5.4), H(9.4, 3.2), H(5, 3.4), H(-4, 3.2)], BLACK));
+    art.part((p) => { art.line(p, H(-4.6, 6.2), H(3.9, 6.6), look.glow, 1); art.dot(p, H(-9, 4), look.glow); art.dot(p, H(7.6, 3.8), look.glow); });
+  },
+  /** Cabeça de loba, sem rosto de gente por baixo. */
+  feral(k, H) {
+    const { art, look, rage } = k, fur = look.skin, dark = darker(fur, 0.32), gape = 0.6 + rage * 1.4 + Math.max(0, Math.sin(k.t * 1.9)) * 0.5;
+    art.part((p) => art.panel(p, [H(1, 5), H(2.4, 12.6), H(4.4, 4.6)], dark));
+    for (const [x, y, a, b] of [[-4, 1, -10, -3], [-4, -3, -9, -8.4], [-3.4, 4, -9.4, 3]]) art.part((p) => art.tube(p, [[...H(x, y), 3.2], [...H(a - k.lag * 0.4, b), 0.5]], fur));
+    art.part((p) => art.tube(p, [[...H(1, -3), 2.3], [...H(6, -4.2 - gape), 1.5], [...H(9.4, -4 - gape), 0.8]], dark));
+    art.part((p) => { art.flat(p, [H(2, -1.4), H(9.6, -1.4), H(9, -3.4 - gape), H(2.4, -3)], 0x4a1016); for (let i = 0; i < 4; i++) art.dot(p, H(4.2 + i * 1.5, -2.6 - gape), BONE.tones[4], 0.8, 1.6); });
+    art.part((p) => art.tube(p, [[...H(-1.4, 1.4), 5.3], [...H(3, 1.2), 3.9], [...H(7, 0), 2.5], [...H(10.6, -0.6), 1.7]], fur));
+    art.part((p) => { art.dot(p, H(12, 0), VOID, 1.8, 1.6); art.line(p, H(0.4, 3), H(4.4, 1.8), fur.tones[0]); for (let i = 0; i < 4; i++) art.dot(p, H(5 + i * 1.7, -2), BONE.tones[4], 0.8, i === 3 ? 2.6 : 1.4); eyes(k, p, H, 1.6, 2, 3.4); });
+    art.part((p) => { art.panel(p, [H(-4.4, 4), H(-4.8, 13), H(0, 5.8)], fur); art.line(p, H(-3.8, 10.6), H(-2.2, 6), dark.tones[0]); });
+  },
+  /** Uma página cobre o rosto; o nome nela muda. */
+  page(k, H) {
+    const { art, look, t } = k, flap = Math.sin(t * 2.2) * 0.5 + k.lag * 0.4;
+    cowl(k, H, look.cloth, 4);
+    art.part((p) => art.panel(p, [H(-4.8, 6), H(-4.6, 9.6), H(3.6, 10), H(4.8, 6)], look.cloth));
+    art.part((p) => art.panel(p, [H(-7, 9.4), H(0, 12.4), H(6.4, 9.8), H(0, 8)], look.cloth));
+    art.part((p) => art.panel(p, [H(-0.6, 4.6), H(5.4, 4.2), H(5.8 - flap, -4), H(4.4 - flap, -7.6), H(-0.2 - flap * 0.6, -7)], WHITE));
+    art.part((p) => { for (let i = 0; i < 5; i++) art.line(p, H(0.6 - flap * i * 0.1, 2.6 - i * 1.9), H(2 + ((i * 7 + Math.floor(t * 1.5)) % 3), 2.4 - i * 1.9), i === 2 ? CRIMSON.tones[3] : VOID); eyes(k, p, H, 1, 1, 4); });
+    art.part((p) => { strand(k, H(5.6, 9.6), 6, 0.5, look.trim); art.dot(p, H(0, 10.4), look.trim.tones[4], 1.6); });
+  },
+  /** Gaiola fechada em volta da cabeça, com uma vela dentro. */
+  caged(k, H) {
+    const { art, look } = k;
+    art.part((p) => { for (const x of [-4, 0, 4]) art.line(p, H(x, 8), H(x * 1.2, -6), IRON.tones[0]); });
+    face(k, H, true);
+    const [cx, cy] = H(-2, 5.4); candle(k, cx, cy, 1.4);
+    const bar = mat(0x98a0b0, true);
+    for (const x of [-6.8, -3, 6.4]) art.part((p) => art.line(p, H(x * 0.6, 9), H(x, 2), bar.tones[3], 1.3)); for (const x of [-6.8, -3, 6.4]) art.part((p) => art.line(p, H(x, 2), H(x * 0.95, -6), bar.tones[2], 1.3));
+    for (const [y, w] of [[9, 4.6], [2.6, 7.2], [-6, 6.8]]) art.part((p) => art.tube(p, [[...H(-w, y), 0.8], [...H(0, y - 0.8), 0.9], [...H(w, y), 0.8]], bar));
+    art.part((p) => { art.tube(p, [[...H(0, 9.4), 1.4], [...H(0, 11.8), 1]], look.body); art.panel(p, [H(4.6, -1), H(8.6, -1), H(8.6, -5), H(4.6, -5)], look.trim); art.dot(p, H(6.6, -2.8), VOID, 1, 1.8); });
+  },
+  /** Máscara de madeira pintada; o sorriso não é de ninguém. */
+  mask(k, H) {
+    const { art, look } = k, wood = as(mat(0xc8b490), 'bone');
+    cowl(k, H, look.cloth, 3);
+    art.part((p) => art.panel(p, [H(-1.8, 5.6), H(2.6, 6.8), H(6, 4.6), H(6.4, -1), H(4, -6.4), H(0.6, -6), H(-1.8, -1)], wood));
+    art.part((p) => {
+      art.flat(p, [H(-0.4, 2.6), H(2, 1.4), H(1.6, 0), H(0, 0.6)], VOID); art.flat(p, [H(3.4, 1.4), H(5.6, 2.4), H(5.2, 0.4), H(3.8, 0)], VOID); eyes(k, p, H, 1, 0.8, 4.4);
+      art.line(p, H(0, -2.4), H(2.4, -4), VOID, 1.2); art.line(p, H(2.4, -4), H(5.2, -2.2), VOID, 1.2);
+      art.line(p, H(0.8, 0), H(0.6, -2), CRIMSON.tones[3], 1); art.line(p, H(4.6, 0), H(4.8, -2), CRIMSON.tones[3], 1); art.line(p, H(2.6, 6.2), H(2.8, 3), CRIMSON.tones[2], 1.2);
+    });
+  },
+  /** Gigante: a barba é uma geleira, a coroa são pingentes. */
+  glacier(k, H) {
+    const { art, look } = k, white = as(mat(0xc8dce8), 'fur');
+    for (const [x, tx, ty] of [[-5, -10, 13], [-2, -4.4, 17], [1.4, 2.4, 18], [4.4, 8, 13]]) horn(k, H, [x, 4], [tx, ty], 0, 2, x === -5 ? darker(ICE, 0.2) : ICE);
+    art.part((p) => art.tube(p, [[...H(-5, 0), 3.4], [...H(-7.6, -7), 2.6], [...H(-8.4 - k.lag * 0.4, -14), 0.8]], white));
+    face(k, H, false);
+    art.part((p) => art.panel(p, [H(-2.4, -1.6), H(1, -2.4), H(5.6, -1.8), H(7, -6), H(6, -13), H(4, -18 + Math.sin(k.t) * 0.4), H(2, -14), H(0, -19), H(-2, -12), H(-3.6, -6)], white, (x, y) => Math.sin(x * 1.2 + y * 0.2) * 0.7));
+    for (const [x, l] of [[-1.6, 6], [1, 8], [3.6, 7], [5.6, 5]]) horn(k, H, [x, -10], [x + 0.2, -10 - l], 0, 1, ICE);
+    art.part((p) => { art.tube(p, [[...H(-1.2, 2.6), 1.3], [...H(2, 2.2), 1.5], [...H(5.4, 2.8), 1.1]], white); eyes(k, p, H, 0.4, 1, 4.3); });
+    art.part((p) => art.tube(p, [[...H(-6, 4.6), 1.6], [...H(0, 5.8), 1.8], [...H(5.8, 4.6), 1.5]], look.trim));
+  },
+  /** O rosto de Senna preso sobre o focinho; por baixo, a fera respira. */
+  stolen(k, H) {
+    const { art, rage } = k, slip = rage * 3.4, pale = mat(0xd8bcac);
+    DRAW.feral(k, H);
+    art.part((p) => art.panel(p, [H(-1 - slip, 6.6), H(3.6 - slip, 7.6), H(7 - slip, 4), H(7 - slip, -1), H(4.6 - slip, -4.6 - slip), H(1.4 - slip, -4), H(-1 - slip, 0)], pale));
+    const F: Frame = (x, y) => H(x - slip, y);
+    art.part((p) => {
+      art.flat(p, [F(0.4, 2.8), F(2.8, 2.6), F(2.4, 1), F(0.8, 1)], VOID); art.flat(p, [F(4.4, 2.6), F(6.4, 2.8), F(6, 1), F(4.6, 1)], VOID); eyes(k, p, F, 1.8, 1.4, 5);
+      art.line(p, F(2, -2), F(5.6, -2), CRIMSON.tones[2], 1); art.line(p, F(1.6, 0.8), F(1.4, -2), CRIMSON.tones[3]); art.line(p, F(0.4, 3.8), F(2.6, 4), pale.tones[0]); art.line(p, F(4.4, 4), F(6.2, 3.8), pale.tones[0]);
+      for (let i = 0; i < 5; i++) art.line(p, F(-1 + i * 1.8, 6.4 + Math.min(i, 2) * 0.3), F(-1.4 + i * 1.8, 8.4), VOID);
+    });
+    for (const [x, l] of [[-3, 15], [-1, 12]]) strand(k, H(x, 6), l, 1.3, as(mat(0x7a5a3c), 'fur'), x);
+  },
+  /** Caveira sob uma mitra de livros empilhados e velas. */
+  archive(k, H) {
+    const { art, look } = k;
+    cowl(k, H, look.cloth); face(k, H, true);
+    for (const [i, c] of [look.cloth, CRIMSON, BROWN, look.body].entries()) {
+      const y = 6.4 + i * 3.6, s = (i % 2 ? 0.8 : -0.6) + Math.sin(k.t * 1.3 + i) * 0.2 * i, w = 6.6 - i * 0.9;
+      art.part((p) => art.panel(p, [H(s - w, y), H(s - w, y + 3.3), H(s + w, y + 3.3), H(s + w, y)], c, () => 0.2));
+      art.part((p) => { art.flat(p, [H(s + w - 1.4, y + 0.7), H(s + w - 1.4, y + 2.6), H(s + w + 0.4, y + 2.6), H(s + w + 0.4, y + 0.7)], WHITE.tones[3]); art.line(p, H(s - w + 1.6, y + 0.2), H(s - w + 1.6, y + 3.1), look.trim.tones[4]); });
+    }
+    for (const [x, y, h] of [[-3, 20.6, 2], [0.6, 20.8, 4], [3.4, 20.4, 1.4]]) { const [a, b] = H(x, y); candle(k, a, b, h); }
+  },
+  /** O Primeiro Aceso: onde haveria rosto, só luz. */
+  first(k, H) {
+    const { art, look, rage } = k, pulse = Math.sin(k.t * 2) * 0.4 + rage;
+    for (const [x, y, s] of [[-5, 2, 14], [-2, 6, 22], [2, 6, 17], [5, 4, 11]]) { const [fx, fy] = H(x, y); fire(k, fx, fy, s * (1 + rage * 0.4), look.glow, 7); }
+    art.part((p) => art.panel(p, [H(-5, -7), H(-6.4, 0), H(-5.4, 5), H(-1, 7.4), H(3.6, 6.4), H(6, 2.4), H(5.6, -3), H(3.4, -8)], look.body));
+    art.orb(...H(2.2, -0.2), 4.3 + pulse * 0.4, look.glow); art.orb(...H(2.4, 0), 3.2 + pulse * 0.4, 0xffe8a0); art.orb(...H(2.6, 0.2), 1.9 + pulse * 0.3, 0xffffff);
+    art.part((p) => { for (const [a, b] of [[[-4, 4], [-1.6, 1.6]], [[-5.4, -2], [-2.4, -2.4]], [[3, 6], [2.8, 4.4]]] as const) art.line(p, H(a[0], a[1]), H(b[0], b[1]), look.glow); });
+    for (const [x, tx, ty] of [[-4.6, -8, 11], [-1.4, -2.6, 15], [2, 2.8, 14.4], [5, 8, 10]]) horn(k, H, [x, 4.6], [tx, ty], 0, 1.5, look.trim);
+    art.part((p) => art.tube(p, [[...H(-6.2, 3.8), 1.3], [...H(0, 6), 1.5], [...H(6, 3.8), 1.2]], look.trim));
+  },
 };
 
 export function drawHead(k: Kit, H: Frame, b: number) {
   const { art, look } = k;
   DRAW[look.head](k, H);
   // Gorjal
-  if (look.armor === 'plate' && look.head !== 'judge' && look.head !== 'crown') art.part((p) => art.tube(p, [[...H(lerp(-4, -4.4, b - 1), -7.6), 1.6], [...H(3.6 * b, -8), 1.5]], look.body));
+  if (look.armor === 'plate' && !['judge', 'crown', 'glacier', 'caged', 'first'].includes(look.head)) art.part((p) => art.tube(p, [[...H(lerp(-4, -4.4, b - 1), -7.6), 1.6], [...H(3.6 * b, -8), 1.5]], look.body));
 }
 
 /** Auréola raiada; na fúria ela se parte. */

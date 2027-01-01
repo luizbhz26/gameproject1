@@ -23,9 +23,10 @@ export const FX: Record<SkillFx, Palette> = {
   dark: [0xf4dcff, 0xc070ff, 0x7432bc, 0x34145e, 0x0c0616], blade: [0xffffff, 0xe4e8f4, 0xa8b2cc, 0x5c6484, 0x1c1e2c],
   arrow: [0xffffff, 0xeef0c4, 0xb0b870, 0x5c643c, 0x1e2016], poison: [0xf4ffb0, 0xbcdc4c, 0x70962a, 0x36541e, 0x141e10],
   bone: [0xfffaea, 0xe2d6b4, 0xa89a7c, 0x605646, 0x2a2422], blood: [0xff8a74, 0xec3434, 0xac1424, 0x600a18, 0x24060c],
+  frost: [0xffffff, 0xc4f0ff, 0x6cb8e8, 0x2c5c94, 0x0e1a30], storm: [0xffffff, 0xfff0a0, 0x8cb4ff, 0x3a4cb0, 0x10122c],
 };
 /** Cor da luz que cada efeito lança; os claros esquentam ou esfriam para não estourar. */
-const LIGHT: Record<SkillFx, number> = { fire: 0xf27a1c, holy: 0xd89c3c, dark: 0x7c38cc, blade: 0x5068b0, arrow: 0x8a8238, poison: 0x5c8a20, bone: 0x8a6c40, blood: 0xb01c28 };
+const LIGHT: Record<SkillFx, number> = { fire: 0xf27a1c, holy: 0xd89c3c, dark: 0x7c38cc, blade: 0x5068b0, arrow: 0x8a8238, poison: 0x5c8a20, bone: 0x8a6c40, blood: 0xb01c28, frost: 0x3c88b8, storm: 0x6a84e0 };
 const FUME: Palette = [0xd4ec70, 0x9cc03c, 0x5c8424, 0x2e4a1a, 0x141e10];
 export const paletteOf = (c: number): Palette => [mix(c, 0xffffff, 0.8), mix(c, 0xffffff, 0.35), c, mix(c, 0x100818, 0.5), mix(c, 0x08040c, 0.84)];
 
@@ -621,6 +622,23 @@ export class Effects {
           });
         }
         this.later(impact, () => this.decal('crack', x, y, wide / 26, 8));
+        break;
+      case 'frost':
+        // Cristais enormes que brotam em leque e racham
+        for (let i = 0; i < 9; i++) {
+          const o = i - 4, bx = x + o * wide * 0.27, by = y + (i % 2) * 5 - 2, h = 96 - Math.abs(o) * 13 + rand(-8, 8);
+          this.later(impact - 0.1 + Math.abs(o) * 0.035, () => {
+            this.act(1.25, (p) => this.crystal(bx, by, 8, h * Math.min(1, p * 8), o * 7, pal, 1 - smooth((p - 0.72) * 3.6)));
+            this.burst(bx, by - 10, 6, pal.slice(0, 3), 120, { gravity: 200, floor: by + 2 });
+          });
+        }
+        this.later(impact, () => { this.shockwave(x, y, wide * 2.3, pal, 14); this.puffs(x, y - 6, wide * 0.5, 12, [pal[0], pal[0], pal[1], pal[2], pal[3]], 1, 10, 0.5); });
+        this.later(impact + 0.9, () => this.burst(x, y - 40, 40, pal.slice(0, 3), 170, { gravity: 260, floor: y + 4, life: 0.9 }));
+        break;
+      case 'storm':
+        // Coluna de raios que se repete sobre cada alvo
+        for (let i = 0; i < 9; i++) this.later(Math.max(0, impact - 0.16 + i * 0.07), () => { const t = foes[i % foes.length], tx = t.x + rand(-12, 12); this.lightning(tx + rand(-50, 50), -6, tx, t.y, pal, 0.26); this.light(tx, t.y - 30, 110, LIGHT.storm, 0.16, 0.8); if (i % 3 === 0) L.jolt(3, dir * 2); });
+        this.later(impact, () => { this.shockwave(x, y, wide * 2.4, pal, 8); this.decal('scorch', x, y, wide / 28, 8); this.burst(x, y - 10, 34, pal.slice(0, 3), 240, { gravity: 120, life: 0.7 }); });
     }
   }
 
@@ -703,7 +721,31 @@ export class Effects {
         this.ring(x, y, 2, 20 * s, pal[1], 0.25, 1, 2);
         this.bleed(x, y, t.y, dir, full ? 9 : 3, 130);
         if (full) L.jolt(1.6, dir * 2);
+        break;
+      case 'frost': {
+        const n = full ? 5 : 2;
+        for (let i = 0; i < n; i++) { const o = n > 2 ? i - 2 : i * 2 - 1, bx = x + o * 7 * s, h = (full ? 46 - Math.abs(o) * 9 : 22) * s, by = t.y + (i % 2 ? 3 : 0); this.act(0.72, (p) => this.crystal(bx, by, 4.4 * s, h * Math.min(1, p * 9), o * 4, pal, 1 - smooth((p - 0.6) * 2.5))); }
+        this.burst(x, y, full ? 16 : 5, hot, 120, { gravity: 200, floor: t.y + 3, life: 0.8 });
+        this.puffs(x, t.y - 4, 10 * s, 5, [pal[0], pal[0], pal[1], pal[2], pal[3]], 0.6, 8, 0.45);
+        if (full) L.jolt(1.8);
+        break;
+      }
+      case 'storm':
+        this.lightning(x + rand(-34, 34) * s, full ? -4 : t.y - t.height * 1.5, x, t.y - t.height * 0.3, pal, full ? 0.3 : 0.2);
+        if (full) this.later(0.1, () => { this.lightning(x - dir * 30, 0, x + rand(-6, 6), t.y, pal, 0.24); L.jolt(1.6); });
+        this.burst(x, y, full ? 18 : 6, hot, 190, { gravity: 60, life: 0.4 });
+        if (full) { this.decal('scorch', x, t.y + 1, 0.6 * t.size, 5); L.jolt(2.2); }
     }
+  }
+
+  /** Cristal de gelo facetado que nasce do chão. */
+  private crystal(x: number, y: number, w: number, h: number, lean: number, pal: Palette, alpha: number) {
+    if (h < 2 || alpha <= 0) return;
+    const { ink } = this, tx = x + lean, ty = y - h, sx = x + lean * 0.66, sy = y - h * 0.72;
+    ink.quad(x - w * 0.7 - 1, y + 1, x + w * 0.7 + 1, y + 1, sx + w + 1, sy, sx - w - 1, sy, pal[3], alpha); ink.tri(sx - w - 1, sy, sx + w + 1, sy, tx, ty - 2, pal[3], alpha);
+    ink.quad(x - w * 0.7, y, x, y + 1, sx, sy + 2, sx - w, sy, pal[1], alpha); ink.quad(x, y + 1, x + w * 0.7, y, sx + w, sy, sx, sy + 2, pal[2], alpha);
+    ink.tri(sx - w, sy, sx, sy + 2, tx, ty, pal[0], alpha); ink.tri(sx, sy + 2, sx + w, sy, tx, ty, pal[1], alpha);
+    this.lit.glow(sx, y - h * 0.5, w * 3, pal[2], 0.35 * alpha, h * 0.6);
   }
 
   /** Efeito benigno sobre um aliado: escudo, cura ou bênção. */
@@ -808,6 +850,27 @@ export class Effects {
       lit.beam(x, 0, y, w * 2, pal[2], 0.34 * a); lit.beam(x, 0, y, w * 0.8, pal[1], 0.3 * a);
       floor.glow(x, y, w * 2, pal[1], 0.7 * a, w * 0.5);
       if (Math.random() < dt * 26) this.spawn({ x: x + rand(-w, w) * 1.4, y: y - t.air - rand(0, t.height), vx: rand(-10, 6), vy: rand(14, 34), life: rand(1.4, 2.8), size: pick([1, 2, 2]), wobble: 26, floor: y + 5 }, pick([0xf4f6ff, 0xc8d8f4, 0x8aa4d8]), false);
+    } else if (kind === 'blizzard') {
+      // A nevasca fecha em volta dele
+      floor.glow(x, y, w * 2, pal[1], 0.4, w * 0.5);
+      for (let n = dt * 170; n > Math.random(); n--) this.spawn({ x: x + rand(20, 190), y: y - rand(-4, t.height * 1.3), vx: rand(-260, -150), vy: rand(-12, 26), life: rand(0.5, 1), size: pick([1, 2, 2, 3]), wobble: 10 }, pick([0xffffff, 0xe0f0ff, 0xa8c8e8]), false);
+      if (Math.random() < dt * 9) this.puffs(x + rand(-w, w) * 1.3, y - rand(0, t.height), 16, 4, [0xffffff, 0xf0f8ff, 0xd0e4f4, 0x9cb8d4, 0x6c88a8], 0.7, 8, 0.5);
+    } else if (kind === 'pounce') {
+      // Dois olhos no escuro, à espera
+      const ex = x + 6, ey = y - t.height * 0.7, blink = (this.time % 1.1) > 0.1;
+      if (t.air < 2 && blink) for (const o of [0, 9]) { lit.glow(ex + o, ey, 8, pal[2], 0.9); this.ink.rect(Math.round(ex + o), Math.round(ey), 3, 1, pal[1]); }
+      if (Math.random() < dt * 20) this.spawn({ x: x + rand(-60, 60), y: y - rand(60, 170), vx: rand(-30, -6), vy: rand(16, 34), floor: y + rand(0, 6), life: rand(1, 2), size: pick([1, 2]), wobble: 24 }, pick([0xc02c3c, 0x8a1c30, 0xe8584c]), false);
+    } else if (kind === 'assemble') {
+      // Ossos de todo lado voltam ao corpo
+      floor.glow(x, y, w * 1.6, pal[2], 0.5, w * 0.4);
+      for (let n = dt * 90; n > Math.random(); n--) { const a = rand(0, TAU), r = rand(70, 170), life = rand(0.35, 0.6), ty = y - rand(6, t.height * 0.8); this.spawn({ x: x + Math.cos(a) * r, y: Math.min(y + 4, ty + Math.sin(a) * r * 0.6), vx: (-Math.cos(a) * r) / life, vy: (-Math.sin(a) * r * 0.6) / life, life, size: pick([2, 2, 3, 4]) }, pick([0xe8dcc0, 0xb8a888, 0x847660]), false); }
+      if (Math.random() < dt * 7) { const bx = x + rand(-w, w) * 1.4; this.act(0.7, (p) => this.spike(bx, y + 2, 4, 26 * Math.sin(p * Math.PI), rand(-1, 1), FX.bone)); }
+    } else if (kind === 'kindle') {
+      // Uma pira que cresce até esconder quem está dentro
+      const k = clamp(this.time % 1 * 0.2 + 0.8);
+      floor.glow(x, y, w * 2.4, pal[2], 0.7 * k, w * 0.6);
+      for (const o of [-2, 2, -1, 1, 0]) this.flame(x + o * 13, y + 3 - Math.abs(o), 12, (t.height * 0.95 - Math.abs(o) * 22) * k, FX.fire, o * 5, 0.9);
+      for (let n = dt * 60; n > Math.random(); n--) this.spawn({ x: x + rand(-w, w), y: y - rand(0, 30), vx: rand(-14, 14), vy: rand(-150, -60), life: rand(0.5, 1.2), size: pick([1, 1, 2]), wobble: 16 }, pick(FX.fire.slice(0, 3)));
     } else if (t.air < 249) {
       const cy = y - t.air - t.height * 0.5;
       this.light(x, cy, 150, pal[2], 0.12, 1);
@@ -834,6 +897,31 @@ export class Effects {
       this.shockwave(x, y, 170, pal, 14);
       this.light(x, y - 40, 140, pal[2], 0.8, 0.4);
       for (let i = 0; i < 30; i++) this.spawn({ x: x + rand(-20, 20), y: y - rand(30, t.height), vx: rand(-110, 110), vy: rand(-60, 10), gravity: 24, floor: y + rand(0, 8), life: rand(1.2, 2.6), size: pick([1, 2, 2]), wobble: 20 }, pick([0xf4f6ff, 0xc8d8f4, 0x8aa4d8]), false);
+    } else if (kind === 'blizzard') {
+      L.flash(0xe8f4ff, 0.5);
+      L.jolt(5);
+      for (let i = 0; i < 7; i++) { const o = i - 3, bx = x + o * 19; this.act(1.5, (p) => this.crystal(bx, y + 3 - Math.abs(o), 6, (62 - Math.abs(o) * 10) * Math.min(1, p * 8), o * 7, FX.frost, 1 - smooth((p - 0.6) * 2.5))); }
+      this.shockwave(x, y, 210, FX.frost, 24);
+      this.burst(x, y - 30, 50, FX.frost.slice(0, 3), 220, { gravity: 120, floor: y + 4, life: 1.1 });
+    } else if (kind === 'pounce') {
+      L.jolt(7);
+      this.shockwave(x, y, 180, pal, 30);
+      this.decal('crack', x, y, 1.6, 12, 0.9);
+      this.thud(x, y, 2.4);
+      for (let i = 0; i < 40; i++) this.spawn({ x: x + rand(-40, 40), y: y - rand(0, 12), vx: rand(-130, 130), vy: rand(-170, -50), gravity: 130, floor: y + rand(0, 7), life: rand(1, 2.2), size: pick([1, 2, 2]), wobble: 22 }, pick([0xc02c3c, 0x8a1c30, 0xe8584c]), false);
+    } else if (kind === 'assemble') {
+      L.jolt(4);
+      this.shockwave(x, y, 160, FX.bone, 16);
+      for (let i = 0; i < 8; i++) { const a = i / 8 * TAU, bx = x + Math.cos(a) * 46, by = y + Math.sin(a) * 9; this.act(1.1, (p) => this.spike(bx, by, 4, 34 * Math.min(1, p * 8) * (1 - smooth((p - 0.6) * 2.5)), Math.cos(a) * 12, FX.bone)); }
+      this.light(x, y - 40, 120, pal[2], 0.8, 0.6);
+    } else if (kind === 'kindle') {
+      L.flash(0xfff0c0, 0.6);
+      L.jolt(6);
+      this.decal('scorch', x, y, 2.1, 14, 0.95);
+      this.shockwave(x, y, 280, FX.holy, 20);
+      this.ring(x, y - t.height * 0.5, 10, 150, FX.fire[1], 0.6, 0.95, 9);
+      this.light(x, y - 50, 220, FX.fire[2], 1, 0.8);
+      this.burst(x, y - 40, 60, FX.fire.slice(0, 3), 280, { gravity: -20, life: 1.1 });
     } else {
       L.flash(pal[1], 0.55);
       L.jolt(9);

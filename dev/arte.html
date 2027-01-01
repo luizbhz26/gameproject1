@@ -10,7 +10,7 @@ const poses = [REST, { ...REST, time: .25, walk: 1 }, { ...REST, attack: .28 }, 
 if (!only.has('cenas') && !only.has('retratos')) for (const [id, look] of Object.entries(LOOKS)) for (const p of look.scale > 2 ? [REST, poses[3]] : poses) {
   const c = new Figure(look).draw(p); c.style.width = c.width * 2 + 'px'; c.title = id; f.append(c);
 }
-if (only.has('cenas')) for (const id of ['ramparts', 'swamp', 'cathedral', 'abyss']) {
+if (only.has('cenas')) for (const id of ['ramparts', 'swamp', 'cathedral', 'abyss', 'frost', 'grove', 'crypt', 'altar']) {
   const sc = buildScene(id, +(only.get('ciclo') || 1)), c = document.createElement('canvas'); c.width = VIEW_W; c.height = VIEW_H; c.style.width = '940px';
   const g = c.getContext('2d'); g.drawImage(sc.sky, 0, 0);
   [...sc.back, ...sc.front].forEach((l, i) => {
@@ -20,6 +20,6 @@ if (only.has('cenas')) for (const id of ['ramparts', 'swamp', 'cathedral', 'abys
   });
   s.append(c);
 }
-if (only.has('retratos')) for (const c of [...['knight', 'priestess', 'pyromancer', 'huntress', 'necromancer', 'executioner'].map(portraitScene), ...['ramparts', 'swamp', 'cathedral', 'abyss'].map(zoneBackdrop)]) { c.style.width = '276px'; s.append(c); }
+if (only.has('retratos')) for (const c of [...['knight', 'priestess', 'pyromancer', 'huntress', 'necromancer', 'executioner'].map(portraitScene), ...['ramparts', 'swamp', 'cathedral', 'abyss', 'frost', 'grove', 'crypt', 'altar'].map(zoneBackdrop)]) { c.style.width = '276px'; s.append(c); }
 document.title = 'ok';
 </script>

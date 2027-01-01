@@ -1,7 +1,7 @@
 // Janela de talentos de um herói.
-import { HEROES, MOD_LABELS, OATH_LEVEL, type HeroId, type Mods, type TalentNode } from './data';
+import { ASCENSION_LEVEL, HEROES, MOD_LABELS, OATH_LEVEL, type HeroId, type Mods, type Path, type TalentNode } from './data';
 import { describeMods, describeSkill, describeTrigger } from './describe';
-import { allNodes, chosenPath, className, heroStats, freePoints, learnTalent, resetTalents, spentPoints, talentBlock, type Game } from './engine';
+import { allNodes, ascended, chosenPath, className, heroStats, freePoints, learnTalent, resetTalents, spentPoints, talentBlock, type Game } from './engine';
 import { compact } from './format';
 import { PATH_STORIES } from './lore';
 
@@ -25,11 +25,13 @@ export function openTree(game: Game, id: HeroId, changed: () => void) {
   const def = HEROES[id];
   let selected = allNodes(id).find((n) => !talentBlock(game.save, id, n.id)) ?? def.trunk[0];
 
-  const branch = (title: string, lore: string, nodes: TalentNode[], state = '') => `<section class="branch ${state}"><h3>${title}</h3><p class="lore">${lore}</p>${nodes.map((n) => {
+  const branch = (title: string, lore: string, nodes: TalentNode[], state = '', more = '') => `<section class="branch ${state}"><h3>${title}</h3><p class="lore">${lore}</p><div class="chain">${buttons(nodes)}</div>${more}</section>`;
+  const buttons = (nodes: TalentNode[]) => nodes.map((n) => {
     const rank = game.save.talents[id]?.[n.id] ?? 0;
     const cls = ['node', n.skill && 'active', n.trigger && !n.fork && 'auto', n.fork && 'fork', rank && 'has', !talentBlock(game.save, id, n.id) && 'ready'].filter(Boolean).join(' ');
     return `<button type="button" class="${cls}" id="n-${n.id}" data-n="${n.id}" aria-pressed="${n === selected}">${n.name}<span>${ranks(n, rank)}</span></button>`;
-  }).join('')}</section>`;
+  }).join('');
+  const crown = (p: Path, talents: Parameters<typeof ascended>[1]) => `<div class="rise ${ascended(p, talents) ? 'risen' : ''}"><h4>Ascensão: ${p.rise.className}</h4><p class="lore">${p.rise.lore} <small>Pede um dogma e nível ${ASCENSION_LEVEL}.</small></p><div class="chain">${buttons(p.rise.nodes)}</div></div>`;
 
   function render(focus?: string) {
     const { save } = game;
@@ -37,12 +39,12 @@ export function openTree(game: Game, id: HeroId, changed: () => void) {
     const stats = heroStats(save, id);
     const extra = (Object.keys(MOD_LABELS) as (keyof Mods)[]).filter((k) => stats.mods[k] > 0 && k !== 'hp' && k !== 'atk').map((k) => describeMods({ [k]: stats.mods[k] }));
     const scroll = box.scrollTop;
-    box.innerHTML = `<div class="tree-head"><div><h2 id="tree-name">${def.name}, ${className(id, talents)}</h2><p class="lore">${(sworn ?? def).lore}</p></div>
+    box.innerHTML = `<div class="tree-head"><div><h2 id="tree-name">${def.name}, ${className(id, talents)}</h2><p class="lore">${(ascended(sworn, talents) ? sworn!.rise : sworn ?? def).lore}</p></div>
         <button type="button" id="tree-close">Fechar</button></div>
       <p class="attrs">Vida ${compact(stats.hp)} · Ataque ${compact(stats.atk)} · ${extra.join(' · ')}</p>
       <p class="attrs"><b>${points} ${points === 1 ? 'ponto livre' : 'pontos livres'}.</b> Cada 2 níveis rendem 1 ponto.</p>
-      <div class="branches">${branch(def.className, `${def.trait.name}. ${describeTrigger(def.trait)}`, def.trunk)}${def.paths.map((p) =>
-        branch(p.className, sworn === p ? PATH_STORIES[id][p.id] : sworn ? `Caminho fechado: jurou ser ${sworn.className}.` : `${PATH_STORIES[id][p.id]} Juramento no nível ${OATH_LEVEL}.`, p.nodes, sworn ? (sworn === p ? 'sworn' : 'shut') : '')).join('')}</div>
+      <div class="branches">${branch(def.className, `${def.trait.name}. ${describeTrigger(def.trait)}`, def.trunk, 'trunk')}${def.paths.map((p) =>
+        branch(p.className, sworn === p ? PATH_STORIES[id][p.id] : sworn ? `Caminho fechado: jurou ser ${sworn.className}.` : `${PATH_STORIES[id][p.id]} Juramento no nível ${OATH_LEVEL}.`, p.nodes, sworn ? (sworn === p ? 'sworn' : 'shut') : '', crown(p, talents))).join('')}</div>
       <div class="detail" aria-live="polite">${detail(game, id, selected)}</div>
       <h3 style="margin-top:16px">Habilidades em uso</h3>
       <ul class="skills">${stats.skills.map((s) => `<li><b>${s.name}</b>: ${describeSkill(s)}</li>`).join('')}${stats.triggers.map((t) => `<li><b>${t.name}</b> (automática). ${describeTrigger(t)}</li>`).join('')}</ul>

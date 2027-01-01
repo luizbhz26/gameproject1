@@ -79,10 +79,20 @@ dialog::backdrop { background: #050306d9; }
 .attrs { margin-top: 6px; }
 .branches { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 14px 0; }
 .branch { background: #100d11; border: 1px solid var(--line); padding: 10px; display: flex; flex-direction: column; }
+.branch.trunk { grid-column: 1 / -1; }
+.trunk .chain { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.trunk .node + .node { margin-top: 0; }
+.trunk .node + .node::before { content: none; }
+.rise { margin-top: auto; padding-top: 12px; }
+.rise h4 { border-top: 1px solid var(--line); padding-top: 12px; margin: 0; }
+.rise.risen h4 { color: #ffe2a0; border-color: var(--ash); }
+.rise small { font-size: inherit; margin: 0; }
 .branch.sworn { border-color: var(--ash); }
 .branch.shut { opacity: .5; }
 .branch h3 { font-size: 17px; }
-.branch .lore { font-size: 15px; min-height: 3em; margin: 4px 0 8px; }
+.branch .lore { font-size: 15px; margin: 4px 0 8px; }
+.branch:not(.trunk) > .lore { min-height: 9.6em; }
+.rise .lore { min-height: 4.8em; }
 .node { width: 100%; text-align: left; display: flex; justify-content: space-between; align-items: center; gap: 8px; line-height: 1.2; }
 .node + .node { margin-top: 13px; position: relative; }
 .node + .node::before { content: ''; position: absolute; left: 24px; top: -14px; height: 13px; width: 2px; background: var(--line); }
@@ -116,6 +126,16 @@ dialog::backdrop { background: #050306d9; }
 .gear-detail { position: static; display: block; }
 .sheets { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 20px; }
 .sheet .kind, .sheet .lore { color: var(--dim); }
+.item.bound::after { content: ''; position: absolute; inset: 0 auto auto 0; border: 6px solid; border-color: var(--c) transparent transparent var(--c); }
+.item.other { opacity: .45; }
+.set { border-left: 3px solid var(--c); padding-left: 10px; margin-top: 8px; color: var(--dim); }
+.set b { color: var(--c); }
+.set .on { color: #a9cf98; }
+.forge { margin-top: 14px; display: grid; gap: 10px; background: #100d11; border: 1px solid var(--line); padding: 10px; }
+.forge .set { margin: 0; }
+.forge .acts { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
+.forge .acts small { display: block; margin: 0; }
+.forge .why { color: #e0917f; }
 .sheet .legend { margin-top: 6px; }
 .gear-detail .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 button small { font-weight: 500; font-size: 14px; margin-left: 4px; }
@@ -187,7 +207,8 @@ h4 { margin: 12px 0 2px; font: 700 16px var(--title); color: var(--ash); }
   #stage { border-inline: 0; aspect-ratio: 480 / 286; }
   #stage canvas { width: 110%; margin-left: -5%; }
   .branches { grid-template-columns: 1fr; }
-  .branch .lore { min-height: 0; }
+  .branch:not(.trunk) > .lore, .rise .lore { min-height: 0; }
+  .trunk .chain { grid-template-columns: 1fr 1fr; }
   .detail { grid-template-columns: 1fr; }
   .codex, .codex article { grid-template-columns: 1fr; }
   .index { grid-template-columns: 1fr 1fr; }

@@ -1,9 +1,11 @@
 // Simulação pura: não conhece DOM, PixiJS nem relógio. Quem chama informa o tempo decorrido.
 import {
-  BALANCE, BASE_MODS, ELITES, ENEMIES, HEROES, HERO_IDS, MAX_PARTY, OATH_LEVEL, STAGES_PER_ZONE, STATUS, ZONES, talentPoints,
-  type Effect, type EliteId, type EnemyId, type HeroId, type Mods, type Skill, type StatusKind, type TalentNode, type Target, type Trigger, type TriggerOn, type ZoneDef,
+  ASCENSION_LEVEL, BALANCE, BASE_MODS, ELITES, ENEMIES, HEROES, HERO_IDS, MAX_PARTY, OATH_LEVEL, STAGES_PER_ZONE, STATUS, ZONES, talentPoints,
+  type Effect, type EliteId, type EnemyId, type HeroId, type Mods, type Path, type Skill, type StatusKind, type TalentNode, type Target, type Trigger, type TriggerOn, type ZoneDef,
 } from './data';
-import { BAG_SIZE, MAX_PLUS, SLOTS, gearBonus, itemScore, legendOf, rollItem, salvageValue, upgradeCost, type Gear, type Item, type Slot } from './gear';
+import {
+  BAG_SIZE, FORGE_COST, MAX_PLUS, SLOTS, activeSets, canWear, fitScore, forgeItem, gearBonus, itemScore, legendOf, pieceOf, rollItem, salvageValue, upgradeCost, type Gear, type Item, type Slot,
+} from './gear';
 import { REBIRTH_STAGE, attackBonus, dropBonus, extraPoints, goldBonus, healthBonus, LEGACY, legacyCost, offlineHours, soulsFor, startLevel, upgradeDiscount, type Legacy, type LegacyId } from './legacy';
 import { activeBonds } from './lore';
 
@@ -108,9 +110,20 @@ export function createGame(save: Save, rng: () => number = Math.random): Game {
 
 // ---------- Talentos ----------
 
-export const allNodes = (id: HeroId): TalentNode[] => [...HEROES[id].trunk, ...HEROES[id].paths.flatMap((p) => p.nodes)];
+/** Na ordem em que convém aprender: o Eco, que não tem fim, vem depois da ascensão. */
+export const allNodes = (id: HeroId): TalentNode[] => [...HEROES[id].trunk, ...HEROES[id].paths.flatMap((p) => [...p.nodes.slice(0, -1), ...p.rise.nodes, ...p.nodes.slice(-1)])];
 export const chosenPath = (id: HeroId, talents: Talents = {}) => HEROES[id].paths.find((p) => talents[p.nodes[0].id]);
-export const className = (id: HeroId, talents?: Talents) => chosenPath(id, talents)?.className ?? HEROES[id].className;
+/** O caminho já evoluiu para a classe final? */
+export const ascended = (path: Path | undefined, talents: Talents = {}) => !!path && !!talents[path.rise.nodes[0].id];
+export const className = (id: HeroId, talents?: Talents) => {
+  const path = chosenPath(id, talents);
+  return (ascended(path, talents) ? path!.rise : path ?? HEROES[id]).className;
+};
+/** Chave da aparência: vazia, o caminho, ou o caminho com '+' depois da ascensão. */
+export const lookPath = (id: HeroId, talents?: Talents) => {
+  const path = chosenPath(id, talents);
+  return path ? path.id + (ascended(path, talents) ? '+' : '') : '';
+};
 export const spentPoints = (talents: Talents = {}) => Object.values(talents).reduce((a, b) => a + b, 0);
 export const totalPoints = (level: number, legacy: Legacy) => talentPoints(level) + extraPoints(legacy);
 export const freePoints = (save: Save, id: HeroId) => totalPoints(save.levels[id] ?? 0, save.legacy) - spentPoints(save.talents[id]);
@@ -121,7 +134,7 @@ export function talentBlock(save: Save, id: HeroId, nodeId: string): string | nu
   if (level === undefined) return 'Herói ainda não encontrado.';
   const { trunk, paths } = HEROES[id];
   const talents = save.talents[id] ?? {};
-  const chain = [trunk, ...paths.map((p) => p.nodes)].find((c) => c.some((n) => n.id === nodeId));
+  const chain = [trunk, ...paths.flatMap((p) => [p.nodes, p.rise.nodes])].find((c) => c.some((n) => n.id === nodeId));
   if (!chain) return 'Talento desconhecido.';
   const index = chain.findIndex((n) => n.id === nodeId);
   if ((talents[nodeId] ?? 0) >= chain[index].ranks) return 'Já está no máximo.';
@@ -135,7 +148,13 @@ export function talentBlock(save: Save, id: HeroId, nodeId: string): string | nu
   if (needed.length && !needed.some((n) => talents[n.id])) return `Requer ${needed.map((n) => n.name).join(' ou ')}.`;
   if (chain !== trunk) {
     const chosen = chosenPath(id, talents);
-    if (chosen && chosen.nodes !== chain) return `Já jurou o caminho de ${chosen.className}.`;
+    const path = paths.find((p) => p.nodes === chain || p.rise.nodes === chain)!;
+    if (chosen && chosen !== path) return `Já jurou o caminho de ${chosen.className}.`;
+    if (chain === path.rise.nodes) {
+      const dogmas = path.nodes.filter((n) => n.fork);
+      if (!dogmas.some((n) => talents[n.id])) return `A ascensão exige um dogma: ${dogmas.map((n) => n.name).join(' ou ')}.`;
+      if (level < ASCENSION_LEVEL) return `A ascensão exige nível ${ASCENSION_LEVEL}.`;
+    }
     if (level < OATH_LEVEL) return `O juramento exige nível ${OATH_LEVEL}.`;
   }
   if (freePoints(save, id) < 1) return 'Sem pontos. Cada 2 níveis rendem 1 ponto.';
@@ -153,8 +172,13 @@ export function deriveHero(id: HeroId, level: number, talents: Talents = {}, gea
     const item = gear[slot];
     if (!item) continue;
     for (const [key, value] of Object.entries(item.mods)) mods[key as keyof Mods] += value;
+    for (const [key, value] of Object.entries(pieceOf(item)?.mods ?? {})) mods[key as keyof Mods] += value;
     const legend = legendOf(item);
     if (legend) skills.push(legend.skill);
+  }
+  for (const { set, count } of activeSets(gear)) {
+    if (count >= 2) for (const [key, value] of Object.entries(set.two)) mods[key as keyof Mods] += value;
+    if (count >= 3) triggers.push(set.three);
   }
   for (const node of allNodes(id)) {
     const rank = talents[node.id] ?? 0;
@@ -218,9 +242,9 @@ function makeHero(save: Save, id: HeroId): Unit {
 
 /** Quanto os inimigos da fase são mais fortes que os da primeira. A subida fica mais íngreme aos poucos. */
 export function enemyPower(stage: number): number {
-  const { from, to, over } = BALANCE.enemyGrowth, s = stage - 1;
+  const { from, to, over, turn, deep } = BALANCE.enemyGrowth, s = Math.min(stage, turn) - 1;
   const a = Math.log(from), b = Math.log(to);
-  return Math.exp(b * s - (b - a) * over * (1 - Math.exp(-s / over)));
+  return Math.exp(b * s - (b - a) * over * (1 - Math.exp(-s / over))) * deep ** Math.max(0, stage - turn);
 }
 
 /** Chance de um elite aparecer na fase. */
@@ -536,7 +560,7 @@ export function tick(game: Game): void {
     battle.time = 0;
     save.gold += Math.round(stageGold(save.stage) * goldBonus(save.legacy));
     const first = save.pushing && save.stage === save.maxStage;
-    const item = rollItem(!isBossStage(save.stage) ? (battle.enemies.some((e) => e.elite) ? 'elite' : 'normal') : first ? 'firstBoss' : 'boss', save.stage, save.nextItem, game.rng, dropBonus(save.legacy));
+    const item = rollItem(!isBossStage(save.stage) ? (battle.enemies.some((e) => e.elite) ? 'elite' : 'normal') : first ? 'firstBoss' : 'boss', save.stage, save.nextItem, game.rng, dropBonus(save.legacy), HERO_IDS.filter((id) => save.levels[id] !== undefined));
     if (item) gainItem(game, item);
     if (save.pushing) {
       save.stage++;
@@ -644,7 +668,7 @@ function gainItem(game: Game, item: Item): void {
 export function equip(game: Game, id: HeroId, itemId: number): boolean {
   const { save } = game;
   const item = save.bag.find((i) => i.id === itemId);
-  if (!item || save.levels[id] === undefined) return false;
+  if (!item || save.levels[id] === undefined || !canWear(item, id)) return false;
   const gear = (save.gear[id] ??= {});
   const old = gear[item.slot];
   save.bag = save.bag.filter((i) => i !== item);
@@ -668,11 +692,12 @@ export function unequip(game: Game, id: HeroId, slot: Slot): boolean {
 export function equipBest(game: Game, id: HeroId): number {
   let changed = 0;
   for (const slot of SLOTS) {
-    const options = game.save.bag.filter((i) => i.slot === slot);
+    const options = game.save.bag.filter((i) => i.slot === slot && canWear(i, id));
     if (!options.length) continue;
-    const best = options.reduce((a, b) => (itemScore(b) > itemScore(a) ? b : a));
-    const current = game.save.gear[id]?.[slot];
-    if ((!current || itemScore(best) > itemScore(current)) && equip(game, id, best.id)) changed++;
+    const gear = game.save.gear[id], worth = (i: Item) => fitScore(i, gear);
+    const best = options.reduce((a, b) => (worth(b) > worth(a) ? b : a));
+    const current = gear?.[slot];
+    if ((!current || worth(best) > worth(current)) && equip(game, id, best.id)) changed++;
   }
   return changed;
 }
@@ -700,6 +725,16 @@ export function upgradeItem(game: Game, itemId: number): boolean {
   found.item.plus++;
   if (found.hero) refreshUnit(game, found.hero);
   return true;
+}
+
+/** Forja uma peça de conjunto escolhida, na força da fase mais alta da jornada. */
+export function forge(game: Game, id: HeroId, index: number, slot: Slot): Item | null {
+  const { save } = game;
+  if (save.levels[id] === undefined || save.shards < FORGE_COST || save.bag.length >= BAG_SIZE) return null;
+  save.shards -= FORGE_COST;
+  const item = forgeItem(id, index, slot, save.maxStage, save.nextItem++, game.rng);
+  save.bag.push(item);
+  return item;
 }
 
 /** Desmancha itens da mochila que atendem ao filtro e não estão travados. */

@@ -7,7 +7,7 @@ export type Voice = 'strings' | 'cello' | 'choir' | 'organ' | 'brass' | 'hum' | 
 /** `at` e `long` em tempos do compasso; `note` em número MIDI; `force` de 0 a 1. */
 export interface Note { at: number; long: number; note: number; voice: Voice; force: number; pan?: number }
 
-export type ThemeId = Scenery | 'fire' | 'bossKing' | 'bossWitch' | 'bossSeraph' | 'bossDemon';
+export type ThemeId = Scenery | 'fire' | 'bossKing' | 'bossWitch' | 'bossSeraph' | 'bossDemon' | 'bossFrost' | 'bossBeast' | 'bossScribe' | 'bossFirst';
 
 interface Theme {
   root: number; scale: number[]; bpm: number; beats: number;
@@ -20,7 +20,7 @@ interface Theme {
   hall: number;
 }
 
-const AEOLIAN = [0, 2, 3, 5, 7, 8, 10], PHRYGIAN = [0, 1, 3, 5, 7, 8, 10], EMBER = [0, 1, 4, 5, 7, 8, 10];
+const AEOLIAN = [0, 2, 3, 5, 7, 8, 10], PHRYGIAN = [0, 1, 3, 5, 7, 8, 10], EMBER = [0, 1, 4, 5, 7, 8, 10], DORIAN = [0, 2, 3, 5, 7, 9, 10];
 const DUEL: Pick<Theme, 'chords' | 'melody' | 'beats'> = {
   beats: 4,
   chords: ['0 0 5 4+ 0 0 3 4+', '5 6 0 0 5 3 4+ 4+'],
@@ -48,6 +48,26 @@ export const THEMES: Record<ThemeId, Theme> = {
     melody: ['0:3 1:1|0:4|3:2 1:2|0:4|3:2 5:2|5:1 3:1 1:2|-1:3 1:1|0:4', '7:3 5:1|6:2 3:2|5:3 3:1|4:4|7:2 8:1 7:1|5:4|6:2 3:1 1:1|0:4'],
     pad: 'choir', lead: ['brass', 'cello'], hall: 0.55,
   },
+  frost: {
+    root: 43, scale: DORIAN, bpm: 52, beats: 4, chords: ['0 3 0 4 5 3 0 4', '5 2 3 0 5 6 4 0'],
+    melody: ['4:3 5:1|7:2 5:2|4:3 2:1|1:4|7:3 6:1|5:2 3:2|2:3 1:1|4:4', '9:3 8:1|6:4|7:2 5:2|4:4|9:2 7:2|8:3 6:1|8:2 6:2|7:4'],
+    pad: 'strings', lead: ['box', 'choir'], hall: 0.6,
+  },
+  grove: {
+    root: 40, scale: AEOLIAN, bpm: 63, beats: 3, chords: ['0 5 0 4 3 5 1 4', '3 0 5 2 3 6 4 0'],
+    melody: ['2:2 4:1|7:2 5:1|4:3|6:2 4:1|5:1 7:1 5:1|9:2 7:1|5:2 3:1|4:3', '7:2 5:1|4:3|5:2 7:1|6:3|10:2 7:1|8:2 6:1|8:2 6:1|7:3'],
+    pad: 'strings', lead: ['hum', 'lute'], hall: 0.5,
+  },
+  crypt: {
+    root: 37, scale: PHRYGIAN, bpm: 50, beats: 4, chords: ['0 1 0 6 3 1 0 0', '3 6 1 0 5 3 1 0'],
+    melody: ['0:3 1:1|3:4|2:2 4:2|1:3 0:1|5:2 3:2|5:4|4:3 2:1|0:4', '7:3 5:1|6:4|5:3 3:1|4:4|9:2 7:2|7:2 5:2|8:3 5:1|7:4'],
+    pad: 'choir', lead: ['cello', 'organ'], hall: 0.7,
+  },
+  altar: {
+    root: 36, scale: AEOLIAN, bpm: 56, beats: 4, chords: ['0 5 2 6 3 0 4+ 0', '5 6 0 4+ 5 3 4+ 0'],
+    melody: ['4:2 7:2|9:3 7:1|6:4|8:3 6:1|7:2 5:2|9:3 7:1|8:2 6:2|7:4', '12:3 11:1|10:4|11:3 9:1|8:4|9:2 7:2|10:3 7:1|8:2 6:2|7:4'],
+    pad: 'organ', lead: ['choir', 'brass'], hall: 0.7,
+  },
   fire: {
     root: 38, scale: AEOLIAN, bpm: 66, beats: 3, chords: ['0 5 2 6 3 0 5 4', '3 0 5 2 3 6 4+ 0'],
     melody: ['4:3|2:3|4:2 6:1|8:3|7:2 5:1|4:3|2:2 0:1|1:3', '7:3|4:3|5:2 7:1|6:3|5:2 3:1|3:2 1:1|1:3|0:3'],
@@ -57,6 +77,10 @@ export const THEMES: Record<ThemeId, Theme> = {
   bossWitch: { ...DUEL, root: 41, scale: PHRYGIAN, bpm: 106, pad: 'choir', lead: ['cello', 'hum'], hall: 0.4 },
   bossSeraph: { ...DUEL, root: 36, scale: AEOLIAN, bpm: 104, pad: 'organ', lead: ['choir', 'brass'], hall: 0.6 },
   bossDemon: { ...DUEL, root: 40, scale: EMBER, bpm: 114, pad: 'choir', lead: ['brass', 'choir'], hall: 0.45 },
+  bossFrost: { ...DUEL, root: 43, scale: DORIAN, bpm: 96, pad: 'strings', lead: ['choir', 'brass'], hall: 0.55 },
+  bossBeast: { ...DUEL, root: 40, scale: PHRYGIAN, bpm: 122, pad: 'strings', lead: ['hum', 'cello'], hall: 0.4 },
+  bossScribe: { ...DUEL, root: 37, scale: PHRYGIAN, bpm: 102, pad: 'organ', lead: ['cello', 'choir'], hall: 0.6 },
+  bossFirst: { ...DUEL, root: 38, scale: AEOLIAN, bpm: 110, pad: 'organ', lead: ['choir', 'brass'], hall: 0.65 },
 };
 
 export const isBoss = (id: ThemeId) => id.startsWith('boss');
@@ -135,6 +159,22 @@ export function composeBar(id: ThemeId, bar: number, rage = false, shift = 0): N
     for (const [at, f] of i % 2 ? [[0, 0.5], [2.5, 0.3], [3, 0.45]] : [[0, 0.65]]) if (!bare || at === 0) add('taiko', 40, at, 1, f, 0.15);
     if (i % 4 === 3) add('chain', 60, 1 + Math.floor(rng() * 2), 1, 0.3, rng() < 0.5 ? -0.6 : 0.6);
     if (bare && i % 4 === 1) add('brass', tone(0), 0, beats * 1.2, 0.35, -0.2);
+  } else if (id === 'frost') {
+    // Flocos: notas soltas muito agudas, cada vez num lugar
+    for (let k = 0; k < 4; k++) if (rng() < (bare ? 0.35 : 0.6)) add('box', tone(degree + [7, 9, 11, 14][k]) + 12, k + (rng() < 0.3 ? 0.5 : 0), 1, 0.16 + rng() * 0.12, rng() * 1.4 - 0.7);
+    if (full && i % 4 === 0) add('drum', 36, 0, 2, 0.45);
+  } else if (id === 'grove') {
+    for (const at of i % 2 ? [0, 2] : [0, 1.5]) if (!bare || at === 0) add('rim', 60, at, 1, 0.2 + rng() * 0.12, at ? 0.45 : -0.45);
+    if (!bare) for (let k = 0; k < 3; k++) if (rng() < 0.55) add('lute', tone(degree + [0, 4, 2][k]) + 12, k + 0.5, 1, 0.26 + rng() * 0.1, 0.35);
+    if (bare && i % 4 === 3) add('hum', middle[1] + 12, 1, 2, 0.3, -0.5);
+  } else if (id === 'crypt') {
+    if (i % 4 === 0) add('bell', tone(0), 0, 6, 0.34, 0.3);
+    if (i % 2 === 1) add('chain', 60, 2 + Math.floor(rng() * 2), 1, 0.16, rng() < 0.5 ? -0.6 : 0.6);
+    if (full) for (const at of [0, 2]) add('drum', 36, at, 1, 0.4);
+  } else if (id === 'altar') {
+    if (i % 2 === 0) add('bell', tone(degree) + 12, 0, 6, bare ? 0.42 : 0.3, i % 4 ? 0.4 : -0.4);
+    if (!bare) for (const [at, f] of [[0, 0.55], [3, 0.3]]) add('taiko', 40, at, 1, f);
+    if (section === 2 || full) add('choir', middle[2] + 12, 0, beats, 0.3, 0.35);
   } else {
     const roll = [0, 4, 7, 9, 7, 4];
     for (let k = 0; k < 6; k++) if (!bare || k % 2 === 0) add('lute', tone(degree + roll[k] % 7) + (roll[k] >= 7 ? 24 : 12), k / 2, 1, 0.3 + rng() * 0.1, -0.2);

@@ -59,7 +59,7 @@ export type Effect =
   /** Reergue um aliado caído com esta fração da vida. */
   | { do: 'revive'; power: number };
 
-export type SkillFx = 'fire' | 'holy' | 'dark' | 'blade' | 'arrow' | 'poison' | 'bone' | 'blood';
+export type SkillFx = 'fire' | 'holy' | 'dark' | 'blade' | 'arrow' | 'poison' | 'bone' | 'blood' | 'frost' | 'storm';
 
 export interface Skill { name: string; fx: SkillFx; cooldown: number; effects: Effect[] }
 
@@ -68,24 +68,27 @@ export type TriggerOn = 'start' | 'attack' | 'skill' | 'crit' | 'kill' | 'struck
 /** Reação automática. `every`: só a cada N ocorrências. `once`: uma vez por luta. */
 export interface Trigger extends Skill { on: TriggerOn; every?: number; once?: boolean }
 
-const dmg = (to: Target, power: number, extra: Omit<Extract<Effect, { do: 'damage' }>, 'do' | 'to' | 'power'> = {}): Effect => ({ do: 'damage', to, power, ...extra });
-const heal = (to: Target, power: number): Effect => ({ do: 'heal', to, power });
-const shield = (to: Target, power: number): Effect => ({ do: 'shield', to, power });
-const status = (to: Target, kind: StatusKind, value: number, time: number): Effect => ({ do: 'status', to, status: kind, value, time });
-const cleanse = (to: Target): Effect => ({ do: 'cleanse', to });
-const rush = (to: Target, time: number): Effect => ({ do: 'rush', to, time });
+export const dmg = (to: Target, power: number, extra: Omit<Extract<Effect, { do: 'damage' }>, 'do' | 'to' | 'power'> = {}): Effect => ({ do: 'damage', to, power, ...extra });
+export const heal = (to: Target, power: number): Effect => ({ do: 'heal', to, power });
+export const shield = (to: Target, power: number): Effect => ({ do: 'shield', to, power });
+export const status = (to: Target, kind: StatusKind, value: number, time: number): Effect => ({ do: 'status', to, status: kind, value, time });
+export const cleanse = (to: Target): Effect => ({ do: 'cleanse', to });
+export const rush = (to: Target, time: number): Effect => ({ do: 'rush', to, time });
 const revive = (power: number): Effect => ({ do: 'revive', power });
-const when = (on: TriggerOn, every: number | 'once', name: string, fx: SkillFx, ...effects: Effect[]): Trigger =>
+export const when = (on: TriggerOn, every: number | 'once', name: string, fx: SkillFx, ...effects: Effect[]): Trigger =>
   ({ name, fx, cooldown: 0, effects, on, ...(every === 'once' ? { once: true } : { every }) });
-const skill = (name: string, fx: SkillFx, cooldown: number, ...effects: Effect[]): Skill => ({ name, fx, cooldown, effects });
+export const skill = (name: string, fx: SkillFx, cooldown: number, ...effects: Effect[]): Skill => ({ name, fx, cooldown, effects });
 
 // ---------- Talentos ----------
 
 export interface TalentNode { id: string; name: string; ranks: number; mods?: Partial<Mods>; skill?: Skill; trigger?: Trigger;
   /** Dogma: só um por caminho. */
   fork?: boolean }
-/** Uma especialização: o primeiro talento é o juramento, que exclui o outro caminho. */
-export interface Path { id: 'a' | 'b'; className: string; lore: string; nodes: TalentNode[] }
+/** A evolução de um caminho já completo: novo nome, nova aparência e três talentos. */
+export interface Ascension { className: string; lore: string; nodes: TalentNode[] }
+export type PathId = 'a' | 'b' | 'c';
+/** Uma especialização: o primeiro talento é o juramento, que exclui os outros caminhos. */
+export interface Path { id: PathId; className: string; lore: string; nodes: TalentNode[]; rise: Ascension }
 
 const passive = (id: string, name: string, mods: Partial<Mods>, ranks = 5): TalentNode => ({ id, name, ranks, mods });
 const active = (id: string, s: Skill, mods?: Partial<Mods>): TalentNode => ({ id, name: s.name, ranks: 1, skill: s, mods });
@@ -94,7 +97,12 @@ const dogma = (id: string, name: string, mods: Partial<Mods>, trigger?: Trigger)
 /** Talento final repetível: os pontos nunca deixam de ter uso. */
 const echo = (id: string): TalentNode => ({ id, name: 'Eco Sem Fim', ranks: 999, mods: { hp: 0.03, atk: 0.03 } });
 
+const rise = (id: PathId, className: string, lore: string, crown: Skill, crownMods: Partial<Mods>, name: string, mods: Partial<Mods>, trigger: Trigger): Ascension =>
+  ({ className, lore, nodes: [active(`${id}9`, crown, crownMods), passive(`${id}10`, name, mods), technique(`${id}11`, trigger)] });
+
 export const OATH_LEVEL = 10;
+/** A ascensão pede este nível e um dogma escolhido. */
+export const ASCENSION_LEVEL = 45;
 export const talentPoints = (level: number) => Math.floor(level / 2);
 
 // ---------- Heróis ----------
@@ -114,7 +122,7 @@ export interface HeroDef {
   /** Mecânica própria da classe, sempre ativa. */
   trait: Trigger;
   trunk: TalentNode[];
-  paths: [Path, Path];
+  paths: [Path, Path, Path];
 }
 
 export const HEROES: Record<HeroId, HeroDef> = {
@@ -138,7 +146,8 @@ export const HEROES: Record<HeroId, HeroDef> = {
         dogma('a7', 'Mártir de Vhar', { hp: 0.2, atk: -0.15 }, when('low', 'once', 'Mártir de Vhar', 'holy', shield('self', 0.5), status('allies', 'guard', 0.25, 6))),
         dogma('a8', 'Muralha de Espinhos', { thorns: 0.35, guard: 0.05, haste: -0.1 }),
         echo('a5'),
-      ] },
+      ], rise: rise('a', 'Colosso de Vhar', 'A muralha caiu. Ele ficou no lugar dela, e ninguém notou a diferença.', skill('Estátua Viva', 'holy', 28, shield('allies', 0.3), status('allies', 'guard', 0.25, 8), status('self', 'taunt', 1, 8)), { hp: 0.15 },
+        'Pedra sobre Pedra', { hp: 0.05, guard: 0.01 }, when('struck', 10, 'Contragolpe do Colosso', 'bone', dmg('enemies', 1.2), status('enemies', 'weaken', 0.15, 4))) },
       { id: 'b', className: 'Cavaleiro do Eclipse', lore: 'Quando o sol se apagou, ele aprendeu a ver.', nodes: [
         active('b1', skill('Lâmina Eclipsada', 'dark', 9, dmg('enemies', 1.5), status('enemies', 'vulnerable', 0.12, 5)), { atk: 0.15 }),
         passive('b2', 'Fome da Lâmina', { lifesteal: 0.02, atk: 0.03 }),
@@ -148,7 +157,19 @@ export const HEROES: Record<HeroId, HeroDef> = {
         dogma('b7', 'Coroa do Eclipse', { crit: 0.12, guard: -0.06 }, when('crit', 3, 'Coroa do Eclipse', 'dark', dmg('enemies', 0.9))),
         dogma('b8', 'Sangue por Sombra', { lifesteal: 0.07, hp: -0.12 }, when('low', 'once', 'Sangue por Sombra', 'blood', status('self', 'rally', 0.5, 8), status('self', 'haste', 0.3, 8))),
         echo('b5'),
-      ] },
+      ], rise: rise('b', 'Rei do Sol Negro', 'Oswin temia o escuro. Aldric o usa como coroa.', skill('Coroação', 'dark', 26, dmg('enemies', 4.5), status('self', 'rally', 0.4, 8)), { atk: 0.15 },
+        'Luz Devorada', { atk: 0.04, critDmg: 0.05 }, when('skill', 3, 'Anoitecer', 'dark', dmg('enemies', 1.4))) },
+      { id: 'c', className: 'Lança da Tempestade', lore: 'O raio só cai onde há alguém de pé.', nodes: [
+        active('c1', skill('Lança de Raio', 'storm', 8, dmg('enemy', 2.8)), { atk: 0.1 }),
+        passive('c2', 'Ferro Condutor', { skill: 0.06 }),
+        passive('c3', 'Passo do Trovão', { haste: 0.04 }),
+        technique('c6', when('attack', 4, 'Descarga', 'storm', dmg('enemies', 0.8))),
+        active('c4', skill('Queda do Céu', 'storm', 20, dmg('enemies', 3), status('enemies', 'stun', 0, 1))),
+        dogma('c7', 'Tempestade Perfeita', { haste: 0.15, hp: -0.1 }, when('crit', 2, 'Tempestade Perfeita', 'storm', dmg('weakest', 1.1))),
+        dogma('c8', 'Para-raios', { guard: 0.04, thorns: 0.15 }, when('struck', 5, 'Para-raios', 'storm', dmg('enemies', 0.9), rush('self', 1))),
+        echo('c5'),
+      ], rise: rise('c', 'Matador de Dragões', 'Nunca viu um dragão. Os dragões é que já o viram.', skill('Lança do Dragão', 'storm', 26, dmg('enemy', 8, { execute: 1.6 }), status('enemy', 'stun', 0, 1.5)), { atk: 0.12 },
+        'Escamas no Cinto', { boss: 0.05, atk: 0.03 }, when('skill', 2, 'Trovão Tardio', 'storm', dmg('weakest', 1.6))) },
     ],
   },
   priestess: {
@@ -171,7 +192,8 @@ export const HEROES: Record<HeroId, HeroDef> = {
         dogma('a7', 'A Morte Recusada', {}, when('fallen', 'once', 'A Morte Recusada', 'holy', revive(0.45))),
         dogma('a8', 'Corpo Partilhado', { heal: 0.2, cdr: 0.06, atk: -0.15 }, when('start', 1, 'Corpo Partilhado', 'holy', shield('allies', 0.35))),
         echo('a5'),
-      ] },
+      ], rise: rise('a', 'Mãe dos Feridos', 'Já não há pele sua que não tenha sido de outro.', skill('Colo de Luz', 'holy', 28, cleanse('allies'), heal('allies', 5), status('allies', 'regen', 0.5, 8)), { heal: 0.12 },
+        'Colo de Cinzas', { heal: 0.06, hp: 0.04 }, when('half', 'once', 'Última Prece', 'holy', heal('allies', 4), status('allies', 'guard', 0.25, 6))) },
       { id: 'b', className: 'Oráculo da Ruína', lore: 'Viu o fim, e gostou do que viu.', nodes: [
         active('b1', skill('Maldição Sussurrada', 'dark', 9, dmg('enemy', 2.6), status('enemy', 'vulnerable', 0.25, 6)), { atk: 0.2 }),
         passive('b2', 'Língua Bifurcada', { atk: 0.05 }),
@@ -181,7 +203,19 @@ export const HEROES: Record<HeroId, HeroDef> = {
         dogma('b7', 'Olho do Fim', { skill: 0.3, heal: -0.3 }),
         dogma('b8', 'Coro da Ruína', { cdr: 0.08 }, when('kill', 1, 'Coro da Ruína', 'dark', status('enemies', 'vulnerable', 0.2, 6), rush('allies', 1))),
         echo('b5'),
-      ] },
+      ], rise: rise('b', 'Boca do Fim', 'Ela fala, e a coisa termina.', skill('Última Palavra', 'dark', 26, dmg('enemies', 3.8), status('enemies', 'vulnerable', 0.25, 8)), { skill: 0.12 },
+        'Sílabas Mortas', { skill: 0.05, cdr: 0.015 }, when('skill', 4, 'Amém', 'dark', dmg('weakest', 2, { execute: 2 }))) },
+      { id: 'c', className: 'Irmã do Flagelo', lore: 'A dor é uma oração que sempre chega.', nodes: [
+        active('c1', skill('Açoite Penitente', 'blood', 8, dmg('enemy', 2.4, { drain: 0.6 })), { atk: 0.18 }),
+        passive('c2', 'Cilício', { atk: 0.04, thorns: 0.03 }),
+        passive('c3', 'Fervor', { haste: 0.04 }),
+        technique('c6', when('attack', 3, 'Gota por Gota', 'blood', heal('hurt', 1.4))),
+        active('c4', skill('Procissão Sangrenta', 'blood', 20, dmg('enemies', 2.2, { hits: 2, drain: 0.5 }), status('allies', 'rally', 0.2, 6))),
+        dogma('c7', 'Êxtase', { haste: 0.2, heal: -0.1 }, when('low', 'once', 'Êxtase', 'blood', heal('allies', 3), status('self', 'haste', 0.5, 8))),
+        dogma('c8', 'Carne Ofertada', { hp: 0.15, lifesteal: 0.04 }, when('struck', 4, 'Carne Ofertada', 'blood', heal('allies', 1), dmg('enemy', 0.8))),
+        echo('c5'),
+      ], rise: rise('c', 'Santa dos Espinhos', 'Coroaram-na para zombar. Ela agradeceu.', skill('Coroa de Espinhos', 'blood', 26, dmg('enemies', 4, { drain: 0.6 }), status('enemies', 'bleed', 0.5, 6)), { atk: 0.15 },
+        'Pele Aberta', { lifesteal: 0.015, atk: 0.04 }, when('attack', 5, 'Estigma Vivo', 'holy', dmg('enemies', 0.9, { drain: 0.4 }))) },
     ],
   },
   pyromancer: {
@@ -204,7 +238,8 @@ export const HEROES: Record<HeroId, HeroDef> = {
         dogma('a7', 'Incêndio', { skill: 0.1 }, when('attack', 5, 'Incêndio', 'fire', dmg('enemies', 1, { vs: { status: 'burn', bonus: 1 } }))),
         dogma('a8', 'Supernova', { atk: 0.2, hp: -0.2 }, when('low', 'once', 'Supernova', 'fire', dmg('enemies', 6))),
         echo('a5'),
-      ] },
+      ], rise: rise('a', 'Sol Encarnado', 'Não carrega mais a brasa. É carregado por ela.', skill('Aurora Final', 'fire', 27, dmg('enemies', 5.5), status('enemies', 'burn', 0.8, 6)), { atk: 0.12 },
+        'Núcleo Branco', { skill: 0.05, atk: 0.03 }, when('attack', 6, 'Erupção Solar', 'fire', dmg('enemies', 1.3))) },
       { id: 'b', className: 'Forjador de Almas', lore: 'Tempera guerreiros como quem tempera aço.', nodes: [
         active('b1', skill('Têmpera', 'fire', 12, status('allies', 'rally', 0.2, 6)), { hp: 0.15 }),
         passive('b2', 'Martelo Paciente', { cdr: 0.03 }),
@@ -214,7 +249,19 @@ export const HEROES: Record<HeroId, HeroDef> = {
         dogma('b7', 'Aço Vivo', { hp: 0.12 }, when('start', 1, 'Aço Vivo', 'fire', shield('allies', 0.3), status('allies', 'guard', 0.15, 8))),
         dogma('b8', 'Bigorna do Mundo', { cdr: 0.08, atk: -0.08 }, when('attack', 4, 'Bigorna do Mundo', 'fire', status('allies', 'rally', 0.18, 4))),
         echo('b5'),
-      ] },
+      ], rise: rise('b', 'Ferreiro dos Deuses', 'Os deuses de Vhar não tinham armas. Agora têm medo.', skill('Arma Sem Nome', 'fire', 28, status('allies', 'rally', 0.35, 10), status('allies', 'haste', 0.2, 10), rush('allies', 3)), { hp: 0.12 },
+        'Aço Estelar', { cdr: 0.02, hp: 0.04 }, when('skill', 3, 'Têmpera Divina', 'fire', shield('allies', 0.12))) },
+      { id: 'c', className: 'Senhor da Fumaça', lore: 'Onde há fumaça, houve alguém.', nodes: [
+        active('c1', skill('Cortina de Fuligem', 'dark', 10, dmg('enemies', 0.9), status('enemies', 'weaken', 0.2, 6)), { guard: 0.05 }),
+        passive('c2', 'Pulmão de Forneiro', { hp: 0.05 }),
+        passive('c3', 'Cinza nos Olhos', { skill: 0.06 }),
+        technique('c6', when('struck', 3, 'Sumir na Fumaça', 'dark', status('self', 'guard', 0.3, 3), status('enemy', 'weaken', 0.15, 4))),
+        active('c4', skill('Noite de Cárdia', 'fire', 21, dmg('enemies', 2.2), status('enemies', 'weaken', 0.3, 8), status('enemies', 'burn', 0.5, 6))),
+        dogma('c7', 'Sufocar', { skill: 0.12 }, when('skill', 2, 'Sufocar', 'dark', dmg('enemies', 0.9, { vs: { status: 'weaken', bonus: 1 } }))),
+        dogma('c8', 'Vela ao Contrário', { cdr: 0.06, hp: 0.1 }, when('start', 1, 'Vela ao Contrário', 'dark', status('enemies', 'weaken', 0.3, 8), status('allies', 'haste', 0.15, 8))),
+        echo('c5'),
+      ], rise: rise('c', 'Véu de Cárdia', 'A cidade inteira anda atrás dele.', skill('Cidade em Cinzas', 'fire', 27, dmg('enemies', 3), status('enemies', 'stun', 0, 1.5), status('enemies', 'weaken', 0.3, 8)), { skill: 0.12 },
+        'Mil Vizinhos', { guard: 0.01, skill: 0.04 }, when('skill', 3, 'Vozes na Fumaça', 'dark', status('enemies', 'vulnerable', 0.18, 5))) },
     ],
   },
   huntress: {
@@ -237,7 +284,8 @@ export const HEROES: Record<HeroId, HeroDef> = {
         dogma('a7', 'Um Só Tiro', { critDmg: 0.6, haste: -0.12 }),
         dogma('a8', 'Revoada', {}, when('crit', 3, 'Revoada', 'arrow', dmg('weakest', 0.7, { hits: 3 }))),
         echo('a5'),
-      ] },
+      ], rise: rise('a', 'Morte Alada', 'Os corvos pararam de seguir a caça. Agora seguem Sylva.', skill('Flecha do Último Nome', 'arrow', 25, dmg('weakest', 9, { execute: 2 })), { crit: 0.06 },
+        'Pena Negra', { crit: 0.015, critDmg: 0.05 }, when('kill', 1, 'Próxima Presa', 'arrow', dmg('weakest', 2), rush('self', 2))) },
       { id: 'b', className: 'Espinho Pútrido', lore: 'Aprendeu com o pântano a ter paciência.', nodes: [
         active('b1', skill('Névoa Pútrida', 'poison', 10, status('enemies', 'poison', 0.5, 8)), { atk: 0.12 }),
         passive('b2', 'Glândula Negra', { skill: 0.06 }),
@@ -247,7 +295,19 @@ export const HEROES: Record<HeroId, HeroDef> = {
         dogma('b7', 'Peçonha Lenta', { skill: 0.25, crit: -0.04 }, when('attack', 4, 'Peçonha Lenta', 'poison', status('enemy', 'poison', 0.5, 5))),
         dogma('b8', 'Carne Fraca', {}, when('attack', 5, 'Carne Fraca', 'arrow', dmg('enemy', 1.6, { vs: { status: 'poison', bonus: 1.2 } }))),
         echo('b5'),
-      ] },
+      ], rise: rise('b', 'Rainha do Brejo', 'O Brejo esperou por séculos. Era por ela.', skill('Maré Podre', 'poison', 27, dmg('enemies', 2.5), status('enemies', 'poison', 1.3, 8), status('enemies', 'vulnerable', 0.15, 8)), { skill: 0.12 },
+        'Sangue Verde', { skill: 0.05, hp: 0.03 }, when('skill', 3, 'Esporos', 'poison', status('enemies', 'poison', 0.6, 6))) },
+      { id: 'c', className: 'Fera Desperta', lore: 'Parou de perguntar qual das duas ela era.', nodes: [
+        active('c1', skill('Bote', 'blood', 7, dmg('enemy', 2.6), status('enemy', 'bleed', 0.4, 5)), { hp: 0.15, lifesteal: 0.03 }),
+        passive('c2', 'Garras Longas', { atk: 0.04 }),
+        passive('c3', 'Fome Antiga', { haste: 0.04, lifesteal: 0.005 }),
+        technique('c6', when('crit', 2, 'Cheiro de Medo', 'blood', status('self', 'haste', 0.25, 4))),
+        active('c4', skill('Noite de Caça', 'blood', 19, dmg('weakest', 1.6, { hits: 4, drain: 0.3, vs: { status: 'bleed', bonus: 0.4 } }))),
+        dogma('c7', 'Sem Coleira', { haste: 0.2, guard: -0.08 }, when('kill', 1, 'Sem Coleira', 'blood', heal('self', 4), status('self', 'rally', 0.3, 6))),
+        dogma('c8', 'Pele de Loba', { hp: 0.2, guard: 0.05 }, when('struck', 4, 'Pele de Loba', 'blood', dmg('enemy', 1.4), status('enemy', 'bleed', 0.4, 4))),
+        echo('c5'),
+      ], rise: rise('c', 'Lua Faminta', 'Quando ela uiva, a lua olha para outro lado.', skill('Uivo da Lua Cheia', 'blood', 25, dmg('enemies', 3.2, { drain: 0.3 }), status('self', 'haste', 0.5, 10), status('allies', 'rally', 0.2, 8)), { atk: 0.12 },
+        'Presas', { critDmg: 0.05, lifesteal: 0.01 }, when('attack', 5, 'Dilacerar', 'blood', dmg('enemy', 2, { vs: { status: 'bleed', bonus: 1 } }))) },
     ],
   },
   necromancer: {
@@ -270,7 +330,8 @@ export const HEROES: Record<HeroId, HeroDef> = {
         dogma('a7', 'Pacto de Retorno', { hp: 0.1 }, when('fallen', 'once', 'Pacto de Retorno', 'bone', revive(0.3), status('allies', 'rally', 0.25, 6))),
         dogma('a8', 'Exército Inquieto', { atk: 0.08 }, when('skill', 2, 'Exército Inquieto', 'bone', dmg('enemies', 0.4, { hits: 3 }))),
         echo('a5'),
-      ] },
+      ], rise: rise('a', 'Imperador dos Ossos', 'A corte morta procurava um trono. Ele se sentou no chão, e bastou.', skill('Exército Sem Fim', 'bone', 27, dmg('enemies', 1.3, { hits: 5 }), shield('allies', 0.15)), { hp: 0.12 },
+        'Trono de Vértebras', { hp: 0.05, atk: 0.03 }, when('skill', 3, 'Guarda Imperial', 'bone', dmg('weakest', 1.2), shield('allies', 0.08))) },
       { id: 'b', className: 'Tecelão do Vazio', lore: 'Costura almas com o escuro entre as estrelas.', nodes: [
         active('b1', skill('Fenda Faminta', 'dark', 10, dmg('enemies', 1.7), status('enemies', 'vulnerable', 0.12, 5)), { atk: 0.12 }),
         passive('b2', 'Fio de Sombra', { skill: 0.06 }),
@@ -280,7 +341,19 @@ export const HEROES: Record<HeroId, HeroDef> = {
         dogma('b7', 'Devorador', { lifesteal: 0.05, hp: 0.08 }, when('kill', 1, 'Devorador', 'dark', heal('self', 5), status('self', 'rally', 0.25, 8))),
         dogma('b8', 'Silêncio Absoluto', { skill: 0.08 }, when('skill', 3, 'Silêncio Absoluto', 'dark', status('enemies', 'stun', 0, 0.8), status('enemies', 'weaken', 0.15, 5))),
         echo('b5'),
-      ] },
+      ], rise: rise('b', 'Estrela Morta', 'Ainda brilha. É só a luz chegando atrasada.', skill('Horizonte', 'dark', 26, dmg('enemies', 5, { drain: 0.3 }), status('enemies', 'weaken', 0.25, 8)), { atk: 0.12 },
+        'Gravidade', { skill: 0.05, critDmg: 0.05 }, when('crit', 3, 'Colapso', 'dark', dmg('enemies', 1.2))) },
+      { id: 'c', className: 'Escriba dos Nomes', lore: 'Quem está no livro, atende.', nodes: [
+        active('c1', skill('Riscar o Nome', 'dark', 9, dmg('weakest', 2.6, { execute: 1.8 })), { cdr: 0.05 }),
+        passive('c2', 'Tinta de Cinza', { skill: 0.05 }),
+        passive('c3', 'Caligrafia Firme', { cdr: 0.03 }),
+        technique('c6', when('kill', 1, 'Mais uma Linha', 'holy', rush('allies', 1.2), heal('allies', 0.8))),
+        active('c4', skill('Ler em Voz Alta', 'dark', 21, status('enemies', 'vulnerable', 0.25, 8), dmg('enemies', 2.4), status('allies', 'haste', 0.2, 8))),
+        dogma('c7', 'Página do Rei', { boss: 0.2 }, when('start', 1, 'Página do Rei', 'dark', status('enemies', 'vulnerable', 0.2, 10))),
+        dogma('c8', 'Nota de Rodapé', { cdr: 0.06, hp: 0.06 }, when('skill', 3, 'Nota de Rodapé', 'dark', dmg('weakest', 1.4), rush('allies', 0.6))),
+        echo('c5'),
+      ], rise: rise('c', 'Autor do Silêncio', 'Escreve o fim primeiro. O resto obedece.', skill('Ponto Final', 'dark', 25, dmg('weakest', 8, { execute: 2.2 }), status('weakest', 'stun', 0, 1.5)), { skill: 0.12 },
+        'Capa de Pele', { skill: 0.04, guard: 0.01 }, when('skill', 4, 'Epílogo', 'dark', status('enemies', 'vulnerable', 0.15, 5), rush('allies', 0.8))) },
     ],
   },
   executioner: {
@@ -303,7 +376,8 @@ export const HEROES: Record<HeroId, HeroDef> = {
         dogma('a7', 'Fúria Rubra', { haste: 0.18, guard: -0.08 }, when('low', 'once', 'Fúria Rubra', 'blood', heal('self', 5), status('self', 'haste', 0.6, 8))),
         dogma('a8', 'Banquete', { lifesteal: 0.02 }, when('attack', 4, 'Banquete', 'blood', dmg('enemies', 0.8, { drain: 0.3, vs: { status: 'bleed', bonus: 1 } }))),
         echo('a5'),
-      ] },
+      ], rise: rise('a', 'Santo da Carnificina', 'Há quem reze para ele. Por via das dúvidas.', skill('Missa Vermelha', 'blood', 25, dmg('enemies', 4.6, { execute: 1.6, drain: 0.35 })), { atk: 0.12 },
+        'Avental Santo', { lifesteal: 0.01, atk: 0.04 }, when('attack', 5, 'Hóstia Crua', 'blood', dmg('enemies', 1.1), heal('self', 1.5))) },
       { id: 'b', className: 'Juiz de Ferro', lore: 'A lei morreu. A pena continua.', nodes: [
         active('b1', skill('Martelo da Lei', 'blade', 10, dmg('enemy', 2.6), status('enemy', 'stun', 0, 2)), { hp: 0.12 }),
         passive('b2', 'Peso da Culpa', { boss: 0.06 }),
@@ -313,7 +387,19 @@ export const HEROES: Record<HeroId, HeroDef> = {
         dogma('b7', 'Pena Capital', { boss: 0.25, haste: -0.08 }),
         dogma('b8', 'Tribunal de Ferro', { hp: 0.12, guard: 0.03 }, when('struck', 8, 'Tribunal de Ferro', 'blade', dmg('enemy', 1.6), status('enemy', 'stun', 0, 0.8))),
         echo('b5'),
-      ] },
+      ], rise: rise('b', 'Última Lei', 'Sobrou um só artigo, e ele o carrega na mão.', skill('Sentença sem Recurso', 'blade', 25, dmg('enemy', 10, { execute: 2 }), status('enemy', 'vulnerable', 0.3, 8)), { boss: 0.1 },
+        'Martelo de Chumbo', { boss: 0.05, hp: 0.04 }, when('skill', 3, 'Caso Encerrado', 'blade', dmg('enemy', 1.8), status('enemy', 'stun', 0, 0.8))) },
+      { id: 'c', className: 'Carcereiro das Mil Chaves', lore: 'Ninguém foge. Nem ele.', nodes: [
+        active('c1', skill('Corrente Curta', 'bone', 9, dmg('enemies', 1.1), status('enemies', 'weaken', 0.15, 5), status('self', 'taunt', 1, 5)), { hp: 0.15 }),
+        passive('c2', 'Grilhões', { guard: 0.02 }),
+        passive('c3', 'Peso Morto', { thorns: 0.05, hp: 0.03 }),
+        technique('c6', when('struck', 6, 'Volta na Chave', 'blade', shield('self', 0.1), dmg('enemy', 1))),
+        active('c4', skill('Masmorra', 'bone', 21, dmg('enemies', 2.4), status('enemies', 'stun', 0, 1.5), shield('self', 0.25))),
+        dogma('c7', 'Cela Solitária', { atk: 0.12 }, when('attack', 4, 'Cela Solitária', 'blade', dmg('enemy', 1.2), status('enemy', 'weaken', 0.25, 5))),
+        dogma('c8', 'Mil Chaves', { hp: 0.2, haste: -0.08 }, when('half', 'once', 'Mil Chaves', 'bone', shield('allies', 0.25), status('allies', 'guard', 0.2, 8), status('self', 'taunt', 1, 8))),
+        echo('c5'),
+      ], rise: rise('c', 'Portão do Inferno', 'Do lado de dentro, alguém bate. Ele não abre.', skill('Trancar o Mundo', 'bone', 27, dmg('enemies', 3), status('enemies', 'stun', 0, 2), status('allies', 'guard', 0.3, 8)), { hp: 0.15 },
+        'Ferro Vivo', { hp: 0.05, thorns: 0.04 }, when('struck', 9, 'Ninguém Sai', 'bone', dmg('enemies', 1.5), status('self', 'guard', 0.25, 4))) },
     ],
   },
 };
@@ -321,7 +407,9 @@ export const HEROES: Record<HeroId, HeroDef> = {
 // ---------- Inimigos e zonas ----------
 
 export type EnemyId = 'hollow' | 'hound' | 'archer' | 'hanged' | 'witch' | 'leech' | 'acolyte' | 'wraith' | 'sentinel' | 'ashborn' | 'hellhound' | 'demon'
-  | 'gravedigger' | 'drowned' | 'bellringer' | 'pyreknight';
+  | 'gravedigger' | 'drowned' | 'bellringer' | 'pyreknight'
+  | 'frozen' | 'frostwolf' | 'widow' | 'rimeguard' | 'faceless' | 'stag' | 'maskwitch' | 'woodwose'
+  | 'courtier' | 'mourner' | 'pikeman' | 'mason' | 'cinderlord' | 'squire' | 'seer' | 'torchbearer';
 
 /** `veteran`: habilidade que só aparece a partir do segundo ciclo. */
 export interface EnemyDef { name: string; hp: number; atk: number; interval: number; skill?: Skill; veteran?: Skill }
@@ -343,6 +431,23 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
   drowned: { name: 'Cavaleiro Afogado', hp: 80, atk: 9, interval: 2.3, skill: skill('Água Negra', 'poison', 11, status('enemies', 'poison', 0.2, 5)) },
   bellringer: { name: 'Sineiro Mudo', hp: 80, atk: 10, interval: 2.4, skill: skill('Dobre Fúnebre', 'holy', 12, dmg('enemies', 0.4), status('enemy', 'stun', 0, 1.2)) },
   pyreknight: { name: 'Cavaleiro da Pira', hp: 86, atk: 11, interval: 2.3, skill: skill('Varredura em Chamas', 'fire', 10, dmg('enemies', 0.6), status('enemies', 'burn', 0.12, 4)) },
+
+  frozen: { name: 'Peregrino Congelado', hp: 50, atk: 9, interval: 1.9, skill: skill('Toque de Gelo', 'frost', 10, dmg('enemy', 1), status('enemy', 'weaken', 0.15, 4)) },
+  frostwolf: { name: 'Lobo da Nevasca', hp: 42, atk: 8, interval: 1.1, veteran: skill('Uivo Branco', 'frost', 11, status('allies', 'haste', 0.2, 5)) },
+  widow: { name: 'Viúva do Gelo', hp: 42, atk: 10, interval: 2, skill: skill('Pranto Congelado', 'frost', 11, status('enemies', 'weaken', 0.12, 5)) },
+  rimeguard: { name: 'Guarda da Geada', hp: 88, atk: 11, interval: 2.4, skill: skill('Martelo de Gelo', 'frost', 11, dmg('enemy', 1.4), status('enemy', 'stun', 0, 1)) },
+  faceless: { name: 'Sem-Rosto', hp: 52, atk: 10, interval: 1.6, veteran: skill('Rosto Emprestado', 'dark', 11, heal('self', 4), status('self', 'rally', 0.2, 5)) },
+  stag: { name: 'Cervo Oco', hp: 54, atk: 9, interval: 1.5, skill: skill('Investida', 'blade', 10, dmg('enemy', 1.5)) },
+  maskwitch: { name: 'Mascareira', hp: 44, atk: 11, interval: 2, skill: skill('Riso de Madeira', 'dark', 10, status('enemy', 'vulnerable', 0.18, 5)) },
+  woodwose: { name: 'Lenhador Enraizado', hp: 92, atk: 11, interval: 2.3, skill: skill('Raiz e Machado', 'blood', 10, dmg('enemies', 0.55), status('enemy', 'bleed', 0.35, 5)) },
+  courtier: { name: 'Cortesão de Ossos', hp: 54, atk: 10, interval: 1.7, veteran: skill('Reverência', 'bone', 10, dmg('enemies', 0.6)) },
+  mourner: { name: 'Carpideira', hp: 44, atk: 10, interval: 2, skill: skill('Choro Antigo', 'holy', 10, heal('hurt', 3)) },
+  pikeman: { name: 'Lanceiro da Cripta', hp: 64, atk: 11, interval: 1.9, skill: skill('Estocada Longa', 'bone', 10, dmg('weakest', 1.3)) },
+  mason: { name: 'Pedreiro de Crânios', hp: 94, atk: 12, interval: 2.5, skill: skill('Reboco de Osso', 'bone', 13, shield('allies', 0.1)) },
+  cinderlord: { name: 'Rei Esquecido', hp: 62, atk: 11, interval: 1.9, veteran: skill('Coroa de Cinza', 'fire', 11, dmg('enemy', 1.5), status('self', 'rally', 0.2, 5)) },
+  squire: { name: 'Escudeiro Calcinado', hp: 58, atk: 11, interval: 1.4, skill: skill('Corte em Brasa', 'fire', 10, dmg('enemy', 1.2), status('enemy', 'burn', 0.3, 4)) },
+  seer: { name: 'Vidente Queimada', hp: 46, atk: 12, interval: 2, skill: skill('Olhar do Sol', 'holy', 11, dmg('enemies', 0.5)) },
+  torchbearer: { name: 'Portador da Tocha', hp: 98, atk: 12, interval: 2.4, skill: skill('Incenso de Carne', 'fire', 12, status('enemies', 'burn', 0.14, 5), status('allies', 'rally', 0.12, 5)) },
 };
 
 // ---------- Elites ----------
@@ -359,7 +464,7 @@ export const ELITES: Record<EliteId, EliteDef> = {
     trigger: when('half', 'once', 'Maldição Solta', 'dark', status('enemies', 'weaken', 0.2, 6), status('enemies', 'poison', 0.2, 6)) },
 };
 
-export type Scenery = 'ramparts' | 'swamp' | 'cathedral' | 'abyss';
+export type Scenery = 'ramparts' | 'swamp' | 'cathedral' | 'abyss' | 'frost' | 'grove' | 'crypt' | 'altar';
 
 /** `wrath`: segunda fase, na metade da vida. `later`: habilidade a mais a partir do segundo ciclo. */
 export interface BossDef { sprite: string; name: string; interval: number; skills: Skill[]; wrath: Trigger; later: Skill }
@@ -387,6 +492,26 @@ export const ZONES: ZoneDef[] = [
     skills: [skill('Erupção', 'fire', 8, dmg('enemies', 0.65), status('enemies', 'burn', 0.15, 4)), skill('Rugido', 'fire', 14, status('self', 'rally', 0.25, 6))],
     wrath: when('half', 'once', 'Fome Sem Fundo', 'fire', dmg('enemies', 0.9), status('enemies', 'burn', 0.2, 6), status('self', 'rally', 0.2, 12)),
     later: skill('Mundo em Brasa', 'fire', 16, dmg('enemies', 0.8), status('enemies', 'vulnerable', 0.12, 5)) } },
+  { name: 'Ermo da Última Neve', scenery: 'frost', enemies: ['frozen', 'frostwolf', 'widow'], heavy: 'rimeguard', boss: {
+    sprite: 'bossFrost', name: 'Bjarn, o Que Não Derreteu', interval: 2.3,
+    skills: [skill('Avalanche', 'frost', 8, dmg('enemies', 0.7), status('enemies', 'weaken', 0.1, 4)), skill('Abraço do Inverno', 'frost', 14, dmg('enemy', 1.4), status('enemy', 'stun', 0, 1.2))],
+    wrath: when('half', 'once', 'Nevasca', 'frost', dmg('enemies', 0.8), status('enemies', 'weaken', 0.2, 8), shield('self', 0.1)),
+    later: skill('Sono Branco', 'frost', 16, dmg('weakest', 1.4), status('weakest', 'stun', 0, 1.5)) } },
+  { name: 'Bosque dos Rostos', scenery: 'grove', enemies: ['faceless', 'stag', 'maskwitch'], heavy: 'woodwose', boss: {
+    sprite: 'bossBeast', name: 'Senna, a Que Veste Rostos', interval: 1.5,
+    skills: [skill('Estraçalhar', 'blood', 8, dmg('enemies', 0.65), status('enemies', 'bleed', 0.12, 4)), skill('Rosto Conhecido', 'dark', 13, dmg('weakest', 1.5), status('weakest', 'weaken', 0.2, 5))],
+    wrath: when('half', 'once', 'Todos os Rostos', 'blood', status('self', 'haste', 0.35, 12), dmg('enemies', 0.7), status('enemies', 'bleed', 0.2, 6)),
+    later: skill('A Caçada', 'blood', 16, dmg('weakest', 1.8, { execute: 1.4 })) } },
+  { name: 'Ossário Real', scenery: 'crypt', enemies: ['courtier', 'mourner', 'pikeman'], heavy: 'mason', boss: {
+    sprite: 'bossScribe', name: 'Corvane, o Escrivão de Mil Mãos', interval: 1.9,
+    skills: [skill('Inventário', 'bone', 8, dmg('enemies', 0.35, { hits: 2 })), skill('Nome Riscado', 'dark', 13, dmg('weakest', 1.2), status('enemies', 'vulnerable', 0.15, 6))],
+    wrath: when('half', 'once', 'O Arquivo Se Abre', 'bone', shield('self', 0.12), dmg('enemies', 0.9), status('self', 'haste', 0.2, 12)),
+    later: skill('Errata', 'dark', 16, heal('self', 5), dmg('enemies', 0.6)) } },
+  { name: 'Altar do Primeiro Aceso', scenery: 'altar', enemies: ['cinderlord', 'squire', 'seer'], heavy: 'torchbearer', boss: {
+    sprite: 'bossFirst', name: 'Vhar, o Primeiro Aceso', interval: 2,
+    skills: [skill('Primeiro Fogo', 'fire', 8, dmg('enemies', 0.7), status('enemies', 'burn', 0.15, 4)), skill('Luz que Cega', 'holy', 13, dmg('enemy', 1.5), status('enemy', 'weaken', 0.2, 5))],
+    wrath: when('half', 'once', 'Reacender', 'fire', heal('self', 8), status('self', 'rally', 0.3, 12), dmg('enemies', 0.8)),
+    later: skill('Amanhecer', 'holy', 16, dmg('enemies', 0.9), status('enemies', 'vulnerable', 0.15, 5)) } },
 ];
 
 export const STAGES_PER_ZONE = 10;
@@ -396,8 +521,9 @@ export const BALANCE = {
   heroGrowth: 1.07,
   levelCostBase: 8,
   levelCostGrowth: 1.11,
-  /** Crescimento dos inimigos por fase: começa em `from` e se aproxima de `to`, com `over` fases de escala. */
-  enemyGrowth: { from: 1.155, to: 1.21, over: 40 },
+  /** Crescimento dos inimigos por fase: começa em `from` e se aproxima de `to`, com `over` fases de escala.
+   *  Depois de `turn` cada fase multiplica por `deep`: a descida é longa, e quem renasce precisa conseguir chegar ao fundo. */
+  enemyGrowth: { from: 1.155, to: 1.21, over: 40, turn: 40, deep: 1.16 },
   /** Fases em que cada perigo passa a existir. */
   eliteStage: 12, wrathStage: 20, twinEliteStage: 45,
   goldPerEnemy: 5,

@@ -1,6 +1,6 @@
 # Cinzas de Vhar
 
-RPG idle de navegador em fantasia sombria. Um grupo de até quatro heróis luta sozinho; você sobe níveis, escolhe juramentos, monta as árvores de talentos e equipa itens de cinco raridades, que mudam a aparência de quem os usa. O progresso continua com o jogo fechado (até 8 horas) e fica salvo no navegador.
+RPG idle de navegador em fantasia sombria. Um grupo de até quatro heróis luta sozinho; você sobe níveis, escolhe um de três juramentos por herói, ascende à classe final, e equipa itens de cinco raridades e conjuntos de classe, que mudam a aparência de quem os usa. São oito zonas e oitenta fases antes do segundo ciclo. O progresso continua com o jogo fechado (até 8 horas) e fica salvo no navegador.
 
 ## Rodar
 
@@ -25,9 +25,10 @@ Depois de derrotar Azgaroth (fase 40), o grupo pode renascer: fase, níveis, cin
 | `src/engine.ts` | Simulação do combate e ações do jogador. Não depende de tela nem de relógio. |
 | `src/lore.ts` | Histórias de heróis, inimigos e chefes, e os elos entre heróis. |
 | `src/gear.ts` | Itens: raridades, atributos, lendários, chances de queda e aprimoramento. |
+| `src/sets.ts` | Conjuntos de classe: três por herói, com bônus de duas e três peças. |
 | `src/describe.ts` | Gera os textos das habilidades a partir dos dados. |
 | `src/save.ts` | Leitura e validação do save. |
-| `src/art/` | Pixel art gerada por código: rasterizador (`pix`), volumes e luz (`body`), personagens (`figures`, `looks`, `rig`, `heads`, `arms`, `wear`), golpes, gestos e quedas (`moves`), aparência dos equipamentos (`dress`), ícones (`icons`) e cenários (`scenery`, `pieces`, `backdrops`). |
+| `src/art/` | Pixel art gerada por código: rasterizador (`pix`), volumes e luz (`body`), personagens (`figures`, `looks`, `rig`, `heads`, `arms`, `wear`), golpes, gestos e quedas (`moves`), aparência dos equipamentos (`dress`), ícones (`icons`) e cenários (`scenery`, `depths`, `pieces`, `backdrops`). |
 | `src/view/` | Palco em PixiJS: paralaxe e animação (`stage`), entrada dos chefes (`entrances`), vida do cenário (`ambience`), efeitos de combate (`effects`, `ink`), névoa e chuva (`shaders`), luz e acabamento (`light`), letras (`letters`). Em `src/art`, `body` traz os materiais e texturas, `variants` sorteia a aparência de cada inimigo comum. |
 | `src/audio/` | Som gerado por código: amostras calculadas (`samples`), partitura (`score`), músicos em Web Audio (`band`), volumes e cena sonora (`sound`). |
 | `src/main.ts`, `src/tree.ts`, `src/arsenal.ts`, `src/codex.ts`, `src/mixer.ts` | Interface em HTML: fichas, talentos, arsenal, escolha de fase e avisos. |

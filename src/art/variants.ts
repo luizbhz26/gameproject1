@@ -1,6 +1,6 @@
 // Nenhum inimigo é igual ao vizinho: cores, elmos, armas e miudezas variam a cada um que entra em cena.
 import { as, mat, type Mat } from './body';
-import { ASH, BLACK, BLUE, BONE, BROWN, COPPER, DEAD, DEMON, EMBER, GOLD, GREEN, GREY, IRON, PALE, PURPLE, RED, RUST, STEEL, TAN, WHITE, type Look, type Prop } from './looks';
+import { ASH, BLACK, BLUE, BONE, BROWN, COPPER, DEAD, DEMON, EMBER, GOLD, GREEN, GREY, IRON, PALE, PURPLE, RED, RUST, STEEL, TAN, WHITE, MOSS, type Look, type Prop } from './looks';
 import { seeded } from './pix';
 
 interface Range {
@@ -36,6 +36,22 @@ const RANGES: Record<string, Range> = {
   drowned: { pick: { cloth: [GREEN, slate, BLUE] }, maybe: ['chains', 'moss', 'arrows'] },
   bellringer: { pick: { cloth: [BLUE, wine, PURPLE], body: [GREY, WHITE, BLACK] }, maybe: ['rosary', 'candle', 'blood'] },
   pyreknight: { pick: { cloth: [EMBER, wine, BLACK], trim: [COPPER, GOLD], body: [ASH, IRON] }, maybe: ['chains', 'arrows'] },
+  frozen: { pick: { head: ['hood', 'blind', 'face'], cloth: [GREY, BLUE, wine], cape: [0.5, 0.8, 0.2] }, arms: [{}, { weapon: 'axe', blade: IRON }, { weapon: 'broken', blade: RUST }], maybe: ['chains', 'pouch', 'rosary', 'lamp'] },
+  frostwolf: { pick: { body: [fur(0xb0bcc8), fur(0x8c98a8), fur(0xc8ccd0), fur(0x707c90)] }, maybe: ['collar'] },
+  widow: { pick: { cloth: [BLUE, slate, PURPLE], body: [WHITE, GREY], cape: [1, 0.8] }, maybe: ['rosary', 'chains', 'wisps'] },
+  rimeguard: { pick: { cloth: [BLUE, wine, slate], body: [STEEL, IRON, PALE] }, maybe: ['chains', 'arrows', 'lamp'] },
+  faceless: { pick: { cloth: [RED, PURPLE, ochre, BLACK], body: [BLACK, BROWN, slate], cape: [0.7, 1, 0.4] }, arms: [{}, { weapon: 'axe', blade: RUST }, { weapon: 'claws' }, {}], maybe: ['bandage', 'rosary', 'blood', 'pelt'] },
+  stag: { pick: { body: [fur(0x5c4a40), fur(0x484450), fur(0x6c5c48), fur(0x3c3430)] } },
+  maskwitch: { pick: { cloth: [RED, PURPLE, ochre], body: [BROWN, BLACK, GREEN] }, maybe: ['heads', 'vials', 'moss'] },
+  woodwose: { pick: { cloth: [MOSS, wine, ochre], head: ['antlers', 'bare'] }, maybe: ['chains', 'arrows', 'heads'] },
+  courtier: { pick: { cloth: [RED, BLUE, ochre], body: [PURPLE, wine, slate], head: ['skull', 'crown', 'skull'] }, arms: [{}, { weapon: 'mace', blade: GOLD }, { weapon: 'broken', blade: RUST }], maybe: ['chains', 'candle', 'book'] },
+  mourner: { pick: { cloth: [BLACK, wine, PURPLE], body: [BLACK, slate], cape: [0.9, 0.6] }, maybe: ['candle', 'book', 'overskirt', 'wisps'] },
+  pikeman: { pick: { cloth: [BROWN, wine, BLUE], body: [PALE, RUST, IRON], cape: [0.4, 0.8, 0] }, maybe: ['chains', 'arrows', 'heads'] },
+  mason: { pick: { cloth: [TAN, wine, BLACK], body: [DEAD, sallow, cold] }, maybe: ['chains', 'pouch', 'bandage'] },
+  cinderlord: { pick: { cloth: [RED, BLUE, PURPLE, ochre], cape: [0.9, 1.05, 0.6] }, arms: [{}, { weapon: 'axe', blade: COPPER }, { weapon: 'mace', blade: GOLD }], maybe: ['chains', 'arrows'] },
+  squire: { pick: { cloth: [EMBER, wine, BLACK], body: [IRON, RUST, STEEL], head: ['greathelm', 'kettle', 'pyre'] }, arms: [{}, { weapon: 'sword', blade: COPPER }, { weapon: 'mace', blade: IRON }], maybe: ['chains', 'arrows', 'pouch'] },
+  seer: { pick: { cloth: [EMBER, wine, PURPLE], body: [WHITE, GREY] }, maybe: ['rosary', 'book', 'candle'] },
+  torchbearer: { pick: { cloth: [EMBER, wine, BLACK] }, maybe: ['chains', 'heads'] },
 };
 
 /** Versão única de um inimigo comum. Chefes e heróis voltam como são. */

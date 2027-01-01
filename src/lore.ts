@@ -1,5 +1,5 @@
 // As histórias de Vhar: de onde veio cada personagem e o que ele perdeu.
-import { STAGES_PER_ZONE, ZONES, type EnemyId, type HeroId, type Mods } from './data';
+import { STAGES_PER_ZONE, ZONES, type EnemyId, type HeroId, type Mods, type PathId } from './data';
 
 export const WORLD = 'Quando a Primeira Chama de Vhar começou a minguar, o rei Oswin decretou que ela fosse alimentada. Primeiro com lenha, depois com condenados, depois com quem estivesse perto. A Chama aceitou tudo, menos apagar. Hoje os mortos marcham sem dono, e o que arde no fundo do Abismo já não é fogo.';
 
@@ -48,25 +48,31 @@ export const HERO_STORIES: Record<HeroId, HeroStory> = {
 };
 
 /** Texto longo de cada especialização, mostrado ao escolher o juramento. */
-export const PATH_STORIES: Record<HeroId, Record<'a' | 'b', string>> = {
+export const PATH_STORIES: Record<HeroId, Record<PathId, string>> = {
   knight: {
     a: 'Os guardiões do túmulo eram enterrados em pé, de escudo erguido, para que a morte precisasse pedir licença. Aldric aprende a ficar entre o golpe e quem está atrás.',
-    b: 'No dia em que a Chama piscou, o sol também se apagou por um instante. Quem olhava para cima viu o que havia por trás. Aldric olhava para cima.' },
+    b: 'No dia em que a Chama piscou, o sol também se apagou por um instante. Quem olhava para cima viu o que havia por trás. Aldric olhava para cima.',
+    c: 'Antes dos reis, Vhar pagava tributo a algo que dormia nas nuvens. A guarda ainda ensina os golpes de lança, sem lembrar para que servem. Aldric descobre para que servem.' },
   priestess: {
     a: 'As santas das chagas não curam: recolhem. Morwen passa a carregar no próprio corpo o que tira dos outros, e descobre que até a morte aceita ser recolhida.',
-    b: 'O oráculo não prevê a ruína, apenas a lê em voz alta antes dos outros. As palavras de Morwen passam a apodrecer aquilo que descrevem.' },
+    b: 'O oráculo não prevê a ruína, apenas a lê em voz alta antes dos outros. As palavras de Morwen passam a apodrecer aquilo que descrevem.',
+    c: 'As irmãs do flagelo foram expulsas da Catedral por rezarem alto demais. Morwen encontra o açoite delas onde o deixaram, e entende que a ferida também pode ser dada.' },
   pyromancer: {
     a: 'Os arautos dizem que o mundo foi uma fagulha e que voltará a ser. Ignar para de segurar a brasa e deixa que ela o segure.',
-    b: 'Em Cárdia, o último ferreiro temperava o aço com o nome de quem o usaria. Ignar faz o mesmo com os companheiros, e a lâmina deles passa a lembrar.' },
+    b: 'Em Cárdia, o último ferreiro temperava o aço com o nome de quem o usaria. Ignar faz o mesmo com os companheiros, e a lâmina deles passa a lembrar.',
+    c: 'O que sobrou de Cárdia não foi cinza, foi fumaça, e ela nunca se dispersou. Ignar aprende a respirá-la. Quem entra nela ouve o próprio nome e para de atacar.' },
   huntress: {
     a: 'Os corvos pousam onde alguém vai cair. Sylva aprende a olhar para onde eles olham, e a só soltar a corda quando já acabou.',
-    b: 'O Brejo não corre atrás de ninguém. Espera. Sylva bebe da mesma água que levou a irmã e devolve o veneno, flecha por flecha.' },
+    b: 'O Brejo não corre atrás de ninguém. Espera. Sylva bebe da mesma água que levou a irmã e devolve o veneno, flecha por flecha.',
+    c: 'A mordida no ombro nunca fechou. Sylva para de trocar o curativo. Na primeira noite sem ele, acorda a dez léguas do acampamento, descalça, e pela primeira vez em anos sem fome.' },
   necromancer: {
     a: 'Os ossos do ossuário real pedem um nome para seguir. Vesper empresta o seu, e a corte inteira se levanta para servi-lo como nunca serviu ao rei.',
-    b: 'Entre uma alma e outra há um escuro que não é de ninguém. Vesper puxa um fio dele e descobre que o escuro também puxa.' },
+    b: 'Entre uma alma e outra há um escuro que não é de ninguém. Vesper puxa um fio dele e descobre que o escuro também puxa.',
+    c: 'Vesper volta ao ofício. Descobre que riscar um nome antes da hora funciona tão bem quanto depois, e que os mortos têm pressa de ver a página virada.' },
   executioner: {
     a: 'Quando as velas acabaram, sobrou o vermelho. Kael para de lavar o machado e passa a beber do que ele colhe.',
-    b: 'Se já não há juiz em Vhar, que a sentença ande sozinha. Kael veste o ferro do tribunal e volta a julgar um de cada vez.' },
+    b: 'Se já não há juiz em Vhar, que a sentença ande sozinha. Kael veste o ferro do tribunal e volta a julgar um de cada vez.',
+    c: 'Nos porões do cadafalso ficavam os que esperavam. Kael guardou todas as chaves, mil e uma a mais do que portas havia. Passa a procurar o que a última tranca.' },
 };
 
 export const ENEMY_STORIES: Record<EnemyId, string> = {
@@ -86,6 +92,22 @@ export const ENEMY_STORIES: Record<EnemyId, string> = {
   hellhound: 'Nasceu da mesma ninhada dos cães da muralha. Só que este encontrou calor.',
   demon: 'Nenhum demônio subiu para Vhar. Foram pessoas que desceram, e a Chama lhes deu o que a raiva delas pedia.',
   pyreknight: 'Ofereceu-se para entrar no fogo no lugar da família. O fogo levou todos e o deixou de guarda. A espada nunca mais esfriou.',
+  frozen: 'Caminhava até a Chama para se aquecer quando ela se apagou. Continua na mesma direção, por hábito, e quebra um pouco a cada passo.',
+  frostwolf: 'Seguia as caravanas para comer o que elas deixavam. Agora as caravanas não andam, e ele não precisa mais seguir ninguém.',
+  widow: 'Chorou o marido ao relento por uma noite inteira. As lágrimas não chegaram ao chão. Ela as recolhe uma a uma e procura a quem devolvê-las.',
+  rimeguard: 'Os guardas do passo bebiam para não sentir o frio. Funcionou. Ainda não perceberam que pararam de sentir o resto.',
+  faceless: 'Olhou para a própria imagem na água e a imagem foi embora. Pede desculpas antes de atacar, com a voz de quem encontrou por último.',
+  stag: 'Os caçadores do bosque tiravam só a galhada e deixavam o resto viver. O resto viveu.',
+  maskwitch: 'Talha um rosto para cada pessoa que se perde no bosque. Diz que é para que as famílias possam enterrar alguma coisa.',
+  woodwose: 'Veio derrubar a árvore mais velha e deu o primeiro golpe. Ela retribuiu com raízes. Entraram num acordo, e os dois andam juntos.',
+  courtier: 'Foi enterrado com as joias, o título e a certeza de que o chamariam de volta. Faz uma mesura antes de cada golpe.',
+  mourner: 'Pagavam-na para chorar nos enterros de quem não tinha ninguém. No último, não havia quem pagasse. Ela chorou assim mesmo, e não parou.',
+  pikeman: 'Guarda a porta do ossário pelo lado de dentro. Ninguém lhe explicou o que não deve sair, então ele não deixa sair nada.',
+  mason: 'Quando faltou pedra para alargar a cripta, usou o que havia em abundância. Ainda acha que a parede do fundo ficou torta.',
+  cinderlord: 'Houve reis antes de Oswin. Todos desceram até o altar para perguntar como se alimenta um fogo, e todos receberam a mesma resposta.',
+  squire: 'Carregou a armadura de doze senhores até aqui embaixo. Quando o último queimou, vestiu o que sobrou de cada um.',
+  seer: 'Pediu para ver o começo do mundo e viu. Os olhos ficaram lá. Ela olha para as coisas de agora com o que lhe resta daquela luz.',
+  torchbearer: 'Leva o fogo de um altar a outro para que nunca se apague. Não há outro altar há muito tempo, mas ele volta sempre ao mesmo e comemora ter chegado.',
 };
 
 /** [antes da vitória, revelado ao derrotar] */
@@ -97,7 +119,15 @@ export const BOSS_STORIES: Record<string, [string, string]> = {
   bossSeraph: ['A mais santa das irmãs do Véu. Convenceu cada fiel de que a Chama era o céu visto de baixo. Depois cobriu os olhos, para continuar acreditando.',
     'Por baixo do véu não havia queimadura nem monstro, só alguém que chorava fazia muito tempo. Reconheceu a voz de Morwen antes de cair.'],
   bossDemon: ['Alimente um fogo com medo por tempo suficiente e ele aprende a sentir fome. Azgaroth é a Primeira Chama, feita de tudo o que lhe deram.',
-    'Apagou-se com o suspiro de uma cidade inteira. Por um instante ficou escuro, e em paz. Então, em algum lugar da muralha, um sino tocou, e o ciclo recomeçou um pouco mais fundo.'],
+    'Apagou-se com o suspiro de uma cidade inteira. Por um instante ficou escuro, e em paz. Então, debaixo do Abismo, onde nada tinha sido frio, começou a nevar.'],
+  bossFrost: ['O gigante Bjarn carregou nas costas as pedras de Vhar e pediu em troca um lugar perto do fogo. Deram-lhe o mais distante. Ele não reclamou. Sentou-se e esperou esquentar.',
+    'Dentro do gelo, na altura do peito, havia uma vela acesa do tamanho de um dedo. Era dela que ele se protegia do vento, e não o contrário.'],
+  bossBeast: ['O que saiu da água do Brejo não tinha rosto e gostou do primeiro que vestiu. Desde então experimentou centenas, mas volta sempre ao de Senna quando alguém a chama pelo nome.',
+    'No fim ela tirou todos os rostos, um por um, até sobrar o da irmã. Sorriu do jeito que Senna sorria. Se era a fera lembrando ou Senna se despedindo, Sylva nunca disse.'],
+  bossScribe: ['Mestre de Vesper e dono da letra mais bonita da corte. Quando os mortos passaram de mil por dia, pediu mais mãos. Trouxeram-lhe as dos próprios mortos, e ele aceitou todas.',
+    'O último livro estava em branco, exceto pela primeira linha: o nome dele, riscado e reescrito tantas vezes que o papel furou. Vesper fechou o volume sem corrigir nada.'],
+  bossFirst: ['Vhar não era uma cidade, era um homem. Num inverno sem fim, acendeu o próprio corpo para que os outros passassem a noite. De manhã, pediram que continuasse.',
+    'Perguntou se ainda fazia frio lá em cima. Disseram que não, e ele se apagou sem pressa. Muito acima, na muralha, um sino tocou. Alguém tinha frio de novo, e o ciclo recomeçou um pouco mais fundo.'],
 };
 
 // ---------- Elos ----------

@@ -59,7 +59,7 @@ export const DANGERS: { stage: number; title: string; text: string }[] = [
   { stage: BALANCE.wrathStage, title: 'Segunda fase', text: 'Chefes se enfurecem ao cair à metade da vida.' },
   { stage: ZONES.length * STAGES_PER_ZONE + 1, title: 'Segundo ciclo', text: 'Vhar recomeça mais fundo: inimigos comuns e chefes ganham uma habilidade nova.' },
   { stage: BALANCE.twinEliteStage, title: 'Elites em dupla', text: 'Quando um elite aparece, traz outro consigo.' },
-];
+].sort((a, b) => a.stage - b.stage);
 
 const box = () => document.getElementById('codex') as HTMLDialogElement;
 

@@ -14,7 +14,7 @@
   setInterval(() => player?.play(ctx.currentTime + 1), 200);
   for (const id of Object.keys(THEMES)) { button('themes', id, () => start(id, false)); if (isBoss(id)) button('themes', `${id} em fúria`, () => start(id, true)); }
   const sound = (data, looped) => { live(); loop?.stop(); const s = ctx.createBufferSource(); s.buffer = toBuffer(ctx, data); s.loop = looped; s.connect(ctx.destination); s.start(); loop = looped ? s : null; };
-  for (const p of ['ramparts', 'swamp', 'cathedral', 'abyss', 'fire']) button('places', p, () => sound(makePlace(p), true));
+  for (const p of ['ramparts', 'swamp', 'cathedral', 'abyss', 'frost', 'grove', 'crypt', 'altar', 'fire']) button('places', p, () => sound(makePlace(p), true));
   for (const n of SFX_NAMES) button('sfx', n, () => sound(makeSfx(n, Math.floor(Math.random() * variants(n))), false));
   window.record = async (id, bar, seconds, rage) => {
     const off = new OfflineAudioContext(2, seconds * RATE, RATE), h = new Hall(off, off.destination), p = new Player(h, off.destination, h.input, id, 0.05, bar);

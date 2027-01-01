@@ -1,13 +1,14 @@
 // Janela do arsenal: o que cada herói veste, a mochila e os fragmentos. E a escolha de fase.
 import { itemIcon } from './art/icons';
 import { HEROES, HERO_IDS, STAGES_PER_ZONE, type HeroId } from './data';
-import { describeMods, describeSkill } from './describe';
-import { equip, equipBest, findItem, goToStage, salvage, unequip, upgradeItem, upgradePrice, zoneOf, type Game } from './engine';
+import { describeMods, describeSkill, describeTrigger } from './describe';
+import { equip, equipBest, findItem, forge, goToStage, salvage, unequip, upgradeItem, upgradePrice, zoneOf, type Game } from './engine';
 import { compact } from './format';
 import {
-  BAG_SIZE, LEGENDARY, LEGENDS, MAX_PLUS, RARITIES, SLOTS, SLOT_NAMES, itemName, itemScore, legendOf, mainValue, salvageValue,
-  type Item, type Slot,
+  BAG_SIZE, CLASS_RARITY, FORGE_COST, FORGE_ODDS, LEGENDARY, LEGENDS, MAX_PLUS, RARITIES, SLOTS, SLOT_NAMES, activeSets, canWear, fitScore, itemName, itemScore, legendOf, mainValue, pieceOf, salvageValue, setOf,
+  type Gear, type Item, type Slot,
 } from './gear';
+import { CLASS_SETS, type ClassSet } from './sets';
 
 const pct = (v: number) => `${(v * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`;
 const shardsText = (n: number) => `${compact(n)} ${n === 1 ? 'fragmento' : 'fragmentos'}`;
@@ -18,8 +19,8 @@ const byWorth = (a: Item, b: Item) => b.rarity - a.rarity || itemScore(b) - item
 
 /** Há algo na mochila melhor do que o herói usa nesse espaço? */
 export function hasBetter(game: Game, id: HeroId, slot: Slot): boolean {
-  const worn = game.save.gear[id]?.[slot], score = worn ? itemScore(worn) : 0;
-  return game.save.bag.some((i) => i.slot === slot && itemScore(i) > score);
+  const gear = game.save.gear[id], worn = gear?.[slot], score = worn ? fitScore(worn, gear) : 0;
+  return game.save.bag.some((i) => i.slot === slot && canWear(i, id) && fitScore(i, gear) > score);
 }
 
 /** Miolo de um botão de item: ícone, aprimoramento e marcas. */
@@ -28,12 +29,21 @@ export const itemFace = (item: Item) =>
 const label = (item: Item, hero?: HeroId) =>
   `${itemName(item, hero)}${item.plus ? ` +${item.plus}` : ''}, ${RARITIES[item.rarity].name}`;
 
-function sheet(item: Item, hero: HeroId, title: string): string {
-  const { name, color } = RARITIES[item.rarity], legend = legendOf(item);
+const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
+/** As três peças e os dois bônus; apagado o que ainda não vale. */
+function setLines(set: ClassSet, gear: Gear = {}): string {
+  const count = activeSets(gear).find((s) => s.set === set)?.count ?? 0;
+  return `<div class="set" style="--c:${hex(set.color)}"><p><b>${set.name}</b> (${count}/3)</p><p class="lore">${SLOTS.map((s) => set.items[s].name).join(' · ')}</p>
+    <p class="${count >= 2 ? 'on' : ''}">2 peças: ${describeMods(set.two)}</p><p class="${count >= 3 ? 'on' : ''}">3 peças: ${describeTrigger(set.three)}</p></div>`;
+}
+
+function sheet(item: Item, hero: HeroId, title: string, gear?: Gear): string {
+  const { name, color } = RARITIES[item.rarity], legend = legendOf(item), set = setOf(item);
   return `<div class="sheet"><p class="lore">${title}</p><h3 style="color:${color}">${itemName(item, hero)}${item.plus ? ` +${item.plus}` : ''}</h3>
-    <p class="kind">${SLOT_NAMES[item.slot]} · ${name} · fase ${item.level}</p>
+    <p class="kind">${SLOT_NAMES[item.slot]} · ${name} · fase ${item.level}${item.hero ? ` · só ${HEROES[item.hero].name} usa` : ''}</p>
     <p><b>${MAIN[item.slot](mainValue(item))}</b></p>
     ${Object.entries(item.mods).map(([k, v]) => `<p>${describeMods({ [k]: v })}</p>`).join('')}
+    ${set ? `<p>${describeMods(pieceOf(item)!.mods)} <small>(marca da peça)</small></p>${setLines(set, gear)}` : ''}
     ${legend ? `<p class="legend"><b>${legend.skill.name}</b>: ${describeSkill(legend.skill)} Recarga: ${legend.skill.cooldown}s.</p>` : ''}</div>`;
 }
 
@@ -52,12 +62,14 @@ export function openArsenal(game: Game, hero: HeroId, slot: Slot, changed: () =>
   let filter: Slot | null = slot;
   let picked: number | undefined = save.gear[hero]?.[slot]?.id;
   let asking = false;
+  let forging = false;
+  let set = 0;
 
   const button = (item: Item, worn = false) => {
     const current = save.gear[hero]?.[item.slot];
-    const better = !worn && itemScore(item) > (current ? itemScore(current) : 0);
-    return `<button type="button" class="item" id="i-${item.id}" data-i="${item.id}" style="--c:${RARITIES[item.rarity].color}" aria-pressed="${item.id === picked}"
-      aria-label="${label(item, hero)}${better ? ', melhor que o atual' : ''}${item.locked ? ', guardado' : ''}">${itemFace(item)}${better ? '<i class="up">▲</i>' : ''}${item.locked ? '<i class="lock">◆</i>' : ''}</button>`;
+    const gear = save.gear[hero], better = !worn && canWear(item, hero) && fitScore(item, gear) > (current ? fitScore(current, gear) : 0);
+    return `<button type="button" class="item${item.hero ? ' bound' : ''}${canWear(item, hero) ? '' : ' other'}" id="i-${item.id}" data-i="${item.id}" style="--c:${RARITIES[item.rarity].color}" aria-pressed="${item.id === picked}"
+      aria-label="${label(item, hero)}${item.hero ? `, só para ${HEROES[item.hero].name}` : ''}${better ? ', melhor que o atual' : ''}${item.locked ? ', guardado' : ''}">${itemFace(item)}${better ? '<i class="up">▲</i>' : ''}${item.locked ? '<i class="lock">◆</i>' : ''}</button>`;
   };
 
   function detail(): string {
@@ -67,13 +79,24 @@ export function openArsenal(game: Game, hero: HeroId, slot: Slot, changed: () =>
     }
     const { item, hero: owner } = found, worn = save.gear[hero]?.[item.slot];
     const cost = upgradePrice(save, item), maxed = item.plus >= MAX_PLUS;
-    return `<div class="sheets">${sheet(item, hero, owner ? 'Em uso' : 'Na mochila')}${!owner && worn ? sheet(worn, hero, 'Usando agora') : ''}</div>
+    return `<div class="sheets">${sheet(item, hero, owner ? 'Em uso' : 'Na mochila', save.gear[item.hero ?? hero])}${!owner && worn && canWear(item, hero) ? sheet(worn, hero, 'Usando agora', save.gear[hero]) : ''}</div>
       <div class="acts">
-        ${owner ? `<button type="button" id="g-off" ${save.bag.length >= BAG_SIZE ? 'disabled' : ''}>${save.bag.length >= BAG_SIZE ? 'Mochila cheia' : 'Tirar'}</button>` : `<button type="button" class="go" id="g-on">Equipar em ${HEROES[hero].name}</button>`}
+        ${owner ? `<button type="button" id="g-off" ${save.bag.length >= BAG_SIZE ? 'disabled' : ''}>${save.bag.length >= BAG_SIZE ? 'Mochila cheia' : 'Tirar'}</button>` : `<button type="button" class="go" id="g-on" ${save.levels[item.hero ?? hero] === undefined ? 'disabled' : ''}>Equipar em ${HEROES[item.hero ?? hero].name}</button>`}
         <button type="button" id="g-plus" ${maxed || save.shards < cost ? 'disabled' : ''}>${maxed ? 'Aprimoramento máximo' : `Aprimorar <small>${shardsText(cost)}</small>`}</button>
         ${owner ? '' : `<button type="button" id="g-lock" aria-pressed="${item.locked}">${item.locked ? 'Liberar' : 'Guardar'}</button>
         <button type="button" id="g-break" ${item.locked ? 'disabled' : ''}>Desmanchar <small>+${shardsText(salvageValue(item))}</small></button>`}
       </div>`;
+  }
+
+  /** Forja: troca fragmentos pela peça de conjunto escolhida. */
+  function forgeBox(): string {
+    const total = FORGE_ODDS.reduce((a, b) => a + b, 0), chosen = CLASS_SETS[hero][set], full = save.bag.length >= BAG_SIZE, poor = save.shards < FORGE_COST;
+    return `<section class="forge"><button type="button" id="g-forge" aria-expanded="${forging}">Forja de conjuntos <small>${shardsText(FORGE_COST)} por peça</small></button>${forging ? `
+      <p class="lore">Escolha a peça; a raridade é sorte: ${RARITIES.slice(CLASS_RARITY).map((r, i) => `<span style="color:${r.color}">${r.name} ${pct(FORGE_ODDS[i + CLASS_RARITY] / total)}</span>`).join(', ')}. A força vem da sua fase mais alta, ${save.maxStage}.</p>
+      <div class="tabs" role="group" aria-label="Conjuntos de ${HEROES[hero].name}">${CLASS_SETS[hero].map((s, i) => `<button type="button" id="s-${i}" data-set="${i}" aria-pressed="${i === set}">${s.name}</button>`).join('')}</div>
+      ${setLines(chosen, save.gear[hero])}
+      <div class="acts">${SLOTS.map((s) => `<button type="button" id="k-${s}" data-k="${s}" ${full || poor ? 'disabled' : ''}>${chosen.items[s].name}<small>${SLOT_NAMES[s]}</small></button>`).join('')}</div>
+      ${full ? '<p class="why">A mochila está cheia.</p>' : poor ? `<p class="why">Faltam ${shardsText(FORGE_COST - save.shards)}. Desmanche itens ou derrote chefes.</p>` : ''}` : ''}</section>`;
   }
 
   function render(focus = document.activeElement?.id) {
@@ -88,6 +111,7 @@ export function openArsenal(game: Game, hero: HeroId, slot: Slot, changed: () =>
         return `<div><span>${SLOT_NAMES[s]}</span>${item ? button(item, true) : `<button type="button" class="item empty" id="e-${s}" data-s="${s}" aria-label="${SLOT_NAMES[s]}: vazio"></button>`}</div>`;
       }).join('')}<button type="button" id="g-best" ${SLOTS.some((s) => hasBetter(game, hero, s)) ? '' : 'disabled'}>Equipar os melhores</button></div>
       <div class="detail gear-detail" aria-live="polite">${detail()}</div>
+      ${forgeBox()}
       <div class="bar-title"><h3>Mochila ${save.bag.length}/${BAG_SIZE}</h3><div class="tabs" role="group" aria-label="Filtrar mochila">${([null, ...SLOTS] as const).map((s) => `<button type="button" id="f-${s ?? 'all'}" data-f="${s ?? ''}" aria-pressed="${s === filter}">${s ? SLOT_NAMES[s] : 'Tudo'}</button>`).join('')}</div></div>
       <div class="bag">${bag.map((i) => button(i)).join('') || '<p class="lore">Nada aqui.</p>'}</div>
       <div class="row"><label>Desmanchar ao cair: <select id="g-auto">${['Nada', 'Comuns', 'Até incomuns', 'Até raros', 'Até épicos'].map((t, i) => `<option value="${i - 1}" ${save.autoSalvage === i - 1 ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
@@ -107,9 +131,19 @@ export function openArsenal(game: Game, hero: HeroId, slot: Slot, changed: () =>
     };
     each('[data-s]', (b) => { filter = b.dataset.s as Slot; picked = undefined; });
     each('[data-f]', (b) => { filter = (b.dataset.f || null) as Slot | null; });
-    each('[data-h]', (b) => { hero = b.dataset.h as HeroId; picked = filter ? save.gear[hero]?.[filter]?.id : undefined; });
+    each('[data-set]', (b) => { set = Number(b.dataset.set); });
+    each('#g-forge', () => { forging = !forging; });
+    for (const b of el.querySelectorAll<HTMLElement>('[data-k]')) b.onclick = () => {
+      const item = forge(game, hero, set, b.dataset.k as Slot);
+      if (!item) return;
+      picked = item.id; filter = item.slot; asking = false;
+      changed();
+      render(b.id);
+      el.querySelector('.gear-detail')!.scrollIntoView({ block: 'nearest' });
+    };
+    each('[data-h]', (b) => { hero = b.dataset.h as HeroId; set = 0; picked = filter ? save.gear[hero]?.[filter]?.id : undefined; });
     document.getElementById('gear-close')!.onclick = () => el.close();
-    on('g-on', () => { equip(game, hero, picked!); });
+    on('g-on', () => { const f = findItem(save, picked!); if (f?.item.hero) hero = f.item.hero; equip(game, hero, picked!); });
     on('g-off', () => { const f = findItem(save, picked!); if (f?.hero) unequip(game, f.hero, f.item.slot); });
     on('g-plus', () => { upgradeItem(game, picked!); });
     on('g-lock', () => { const f = findItem(save, picked!); if (f) f.item.locked = !f.item.locked; });

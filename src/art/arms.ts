@@ -7,7 +7,7 @@ import { bell, candle, chain, fire, frame, horn, keys, lerp, metalOf, strand, ty
 
 export const IDLE: Record<Weapon, Grip> = {
   sword: [4, 33, 0.62, 0, 0.06], broken: [5, 30, 0.3, 0, 0.1], mace: [5, 32, 0.85, 0, 0.04], greatsword: [5, 36, 1.12, 0, 0.08], axe: [4, 32, 0.78, 0, 0.1],
-  cleaver: [-6, 29, 3.95, 0, 0.12], hammer: [10, 37, -1.3, 0, 0.12], gavel: [14, 35, 1.3, 0, 0.02], shovel: [12, 38, -1.42, 0, 0.12], anchor: [-6, 29, 3.92, 0, 0.12], bell: [6, 34, 0.98, 0, 0.08],
+  cleaver: [-6, 29, 3.95, 0, 0.12], hammer: [10, 37, -1.3, 0, 0.12], gavel: [14, 35, 1.3, 0, 0.02], shovel: [12, 38, -1.42, 0, 0.12], anchor: [-6, 29, 3.92, 0, 0.12], bell: [6, 34, 0.98, 0, 0.08], key: [-6, 29, 3.95, 0, 0.1],
   scythe: [12, 38, 1.42, 0, 0.06], spear: [11, 36, 1.5, 0, 0.03], staff: [11, 41, 1.52, 0, 0.03], eye: [11, 41, 1.5, 0, 0], needle: [12, 41, 1.38, 0, 0.04],
   censer: [11, 42, 1.5, 0, 0.02], flame: [14, 36, 1.57, 0, 0.05], bow: [6, 36, 0, 0, 0.05], claws: [9, 33, -0.7, 0, 0.12],
 };
@@ -130,6 +130,16 @@ export function weapon(k: Kit, hand: Pt, angle: number): Pt {
       if (look.flare !== undefined) art.line(pix, P(at + d, -w + 1), P(at + d, w - 1), look.flare);
       runes(5, at - 8);
       return P(at, -w);
+    }
+    case 'key': {
+      // Chave de portão: argola trevada na mão, palhetão na ponta
+      pole(-6, 34, 1.9, m);
+      for (const [a, s] of [[-12, 0], [-9, 4.4], [-9, -4.4]]) art.part((p) => { const ring: Bone[] = []; for (let i = 0; i <= 8; i++) ring.push([...P(a + Math.cos(i * 0.785) * 3.4, s + Math.sin(i * 0.785) * 3.4), 1.3]); art.tube(p, ring, m); });
+      art.part((p) => { art.panel(p, [P(21, 1), P(21, 11), P(25, 11), P(25, 6), P(28, 6), P(28, 12), P(33, 12), P(33, 1)], m, () => 0.25); art.line(p, P(21, 10.6), P(25, 10.6), m.tones[4]); art.line(p, P(28, 11.6), P(33, 11.6), m.tones[4]); });
+      art.part((p) => { for (const a of [5, 18]) art.tube(p, [[...P(a, -2.6), 1.4], [...P(a, 2.6), 1.4]], look.trim); art.blob(p, ...P(35), 2.4, m); });
+      if (look.flare !== undefined) art.line(pix, P(21, 11.6), P(33, 12.4), look.flare);
+      chain(k, P(-14), [P(-14)[0] + 4, P(-14)[1] - 9], -1);
+      return P(30, 8);
     }
     case 'shovel':
       pole(-14, 28, 1.2);

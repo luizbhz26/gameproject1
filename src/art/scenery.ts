@@ -4,6 +4,7 @@ import {
   angel, arch, archtree, at, banner, basalt, cage, chain, citadel, clouds, crow, dragon, facade, fall, fbm, fill, flame, glint, grain, hanged, hash, kneeler,
   lancet, ledge, limb, mist, moss, mountains, noise, orb, rib, shaft, spire, stone, toneOf, tower, tree, viaduct, type Orb, type Prop, type Rng, type Strip, type Tone,
 } from './pieces';
+import { altar, crypt, frost, grove } from './depths';
 import { Pix, bayer, mix, seeded, type Color } from './pix';
 
 export { portraitScene, zoneBackdrop } from './backdrops';
@@ -37,7 +38,7 @@ export interface Scene {
   light: { x: number; y: number; radius: number; color: Color; strength: number; rays: number };
   orb: HTMLCanvasElement;
   fog: { color: Color; density: number };
-  particles: 'ash' | 'spores' | 'petals' | 'embers';
+  particles: 'ash' | 'spores' | 'petals' | 'embers' | 'snow' | 'leaves' | 'dust';
   /** Cores das brasas no ar, quando seguem o fogo da cena. */
   embers?: Color[];
   /** Luz ambiente sobre os personagens. */
@@ -55,7 +56,7 @@ export interface Scene {
 // ---------- Paletas ----------
 
 /** Cada zona tem quatro humores: o da primeira visita, eclipse, lua de sangue e o das cinzas. */
-interface Palette {
+export interface Palette {
   dark: Color; haze: Color; light: Color; window: Color;
   sky: Color[];
   cloud: [Color, Color];
@@ -94,27 +95,51 @@ export const PALETTES: Record<Scenery, Palette[]> = {
     { dark: 0x0e060c, haze: 0x861c34, light: 0xff7c78, window: 0xff7060, sky: [0x0a0408, 0x280614, 0x5e0c20, 0xa01e2c, 0xe44c40, 0x861c2c], cloud: [0x1c0610, 0x9c1c2c], orb: 'sign', strength: 1, tint: 0xffccc8, cloth: 0x1c1018, fire: [0xffe8d0, 0xffa080, 0xf0403c, 0x9c1428, 0x480a18] },
     { dark: 0x070a14, haze: 0x2a5690, light: 0x9cd8ff, window: 0x90e0ff, sky: [0x05070e, 0x0a1428, 0x142e58, 0x285c98, 0x60a8d8, 0x244c80], cloud: [0x081020, 0x2c5c98], orb: 'sign', strength: 0.95, tint: 0xccE0ff, cloth: 0x141c38, fire: SOUL },
   ],
+  frost: [
+    { dark: 0x131c2c, haze: 0x8fb0c8, light: 0xf2fbff, window: 0xffc880, sky: [0x0c1428, 0x1c3454, 0x3f6c8c, 0x80b0c4, 0xc8e4e8, 0x94b8c8], cloud: [0x24405e, 0xa8d0dc], orb: 'moon', strength: 0.6, tint: 0xdcecfa, cloth: 0x3c5c84, fire: SOUL },
+    { dark: 0x100f22, haze: 0x6e6ca0, light: 0xe0dcff, window: 0xffb870, sky: [0x08081a, 0x18183c, 0x38386c, 0x6c68a4, 0xb0a8d0, 0x706ca0], cloud: [0x18183a, 0x7c78b4], orb: 'eclipse', strength: 0.6, tint: 0xdedcf6, cloth: 0x4c3c7c, fire: SOUL },
+    { dark: 0x1a0f18, haze: 0xa8707c, light: 0xffdcd4, window: 0xffe0a0, sky: [0x180c1c, 0x3c1c34, 0x743c50, 0xb87074, 0xecb4a0, 0xa4707c], cloud: [0x341c34, 0xd08c88], orb: 'moon', strength: 0.75, tint: 0xf8dcdc, cloth: 0x702c40, fire: FIRE },
+    { dark: 0x1c242c, haze: 0xb4c0c4, light: 0xffffff, window: 0xffd8a0, sky: [0x5c6c7c, 0x8898a4, 0xacb8bc, 0xccd4d4, 0xe8ecea, 0xbcc6c8], cloud: [0x8c9ca8, 0xe8f0f0], orb: 'sun', strength: 0.5, tint: 0xeef4f8, cloth: 0x506878, fire: FIRE },
+  ],
+  grove: [
+    { dark: 0x0a1018, haze: 0x3c6c74, light: 0xc4f0e8, window: 0xff6a5c, sky: [0x060c18, 0x0e2430, 0x1e4854, 0x3c7c80, 0x80b8a8, 0x386068], cloud: [0x0e2430, 0x508c8c], orb: 'moon', strength: 0.75, tint: 0xd4ecec, cloth: 0xa82838, fire: SOUL },
+    { dark: 0x0e0a1a, haze: 0x5a4c84, light: 0xe4ccff, window: 0xffb0f0, sky: [0x080614, 0x1a1234, 0x3a2a60, 0x64508c, 0xa084b0, 0x4c3c70], cloud: [0x1a1234, 0x74609c], orb: 'eclipse', strength: 0.7, tint: 0xe4dcf6, cloth: 0x8c34a0, fire: [0xffffff, 0xf0c8ff, 0xc078f0, 0x6838a0, 0x301c50] },
+    { dark: 0x140a0c, haze: 0x843c34, light: 0xffc090, window: 0xffe080, sky: [0x100608, 0x301014, 0x682420, 0xa8482c, 0xe48848, 0x783828], cloud: [0x2c1014, 0xb04c34], orb: 'moon', strength: 0.85, tint: 0xfadcc8, cloth: 0xc87820, fire: FIRE },
+    { dark: 0x12161a, haze: 0x7c8c84, light: 0xf0f8e8, window: 0xffe8a0, sky: [0x283438, 0x485a58, 0x728880, 0xa4b4a0, 0xd0d8b8, 0x84948c], cloud: [0x445450, 0xc0ccb0], orb: 'sun', strength: 0.5, tint: 0xe8f0e4, cloth: 0xc8c0a0, fire: FIRE },
+  ],
+  crypt: [
+    { dark: 0x120e10, haze: 0x6e5c40, light: 0xffe2a4, window: 0xffc060, sky: [0x080608, 0x16100e, 0x2c2218, 0x4c3c26, 0x705a38, 0x3c3020], cloud: [0x16100e, 0x50402a], orb: 'sun', strength: 0.7, tint: 0xf6e6cc, cloth: 0x5c1c24, fire: FIRE },
+    { dark: 0x0a100e, haze: 0x40685c, light: 0xb8ffdc, window: 0x80ffc0, sky: [0x040807, 0x0a1613, 0x162e28, 0x2a5044, 0x447868, 0x204038], cloud: [0x0a1613, 0x2c5448], orb: 'sun', strength: 0.6, tint: 0xd6f0e4, cloth: 0x244c44, fire: [0xf4fff4, 0xa0ffcc, 0x3cd090, 0x187850, 0x0c3c2c] },
+    { dark: 0x140a0e, haze: 0x74343c, light: 0xffb49c, window: 0xff9060, sky: [0x0a0406, 0x1e0a10, 0x401820, 0x6c2c30, 0x984c44, 0x502028], cloud: [0x1c0a10, 0x702c34], orb: 'sun', strength: 0.7, tint: 0xf8d8d0, cloth: 0x2c2430, fire: FIRE },
+    { dark: 0x0e0e18, haze: 0x5c6088, light: 0xd8deff, window: 0xa8c0ff, sky: [0x06060c, 0x10101e, 0x242640, 0x40446c, 0x646a98, 0x343858], cloud: [0x10101e, 0x444870], orb: 'moon', strength: 0.6, tint: 0xdcE0f8, cloth: 0x3c3c70, fire: SOUL },
+  ],
+  altar: [
+    { dark: 0x1c1816, haze: 0xb49c7c, light: 0xfff2cc, window: 0xffb040, sky: [0x2c2624, 0x544840, 0x8c7860, 0xc8ac80, 0xf4dca8, 0xb89c78], cloud: [0x544840, 0xe8cc98], orb: 'eclipse', strength: 1, tint: 0xfff0d8, cloth: 0x4c2018, fire: FIRE },
+    { dark: 0x0c0c14, haze: 0x646880, light: 0xf0f0ff, window: 0xffd890, sky: [0x08080e, 0x181a26, 0x343848, 0x5c6274, 0x989cac, 0x50566a], cloud: [0x181a26, 0x747a90], orb: 'eclipse', strength: 0.9, tint: 0xe6e8f4, cloth: 0x282c48, fire: FIRE },
+    { dark: 0x180a08, haze: 0xa04c30, light: 0xffd090, window: 0xffe080, sky: [0x160606, 0x3c100c, 0x7c2814, 0xc0501c, 0xf89c40, 0x983c1c], cloud: [0x340e0c, 0xd05c24], orb: 'sign', strength: 1, tint: 0xffe0c4, cloth: 0x280c0c, fire: FIRE },
+    { dark: 0x0c1420, haze: 0x6090b0, light: 0xe0f8ff, window: 0xa0f0ff, sky: [0x0a1220, 0x1c3048, 0x3c6080, 0x74a0b8, 0xc0e0e4, 0x6890a8], cloud: [0x1c3048, 0x90bccc], orb: 'eclipse', strength: 0.9, tint: 0xe0f0fa, cloth: 0x1c3450, fire: SOUL },
+  ],
 };
 /** Os três humores seguintes se alternam depois da primeira volta. */
 export const moodOf = (cycle: number) => (cycle <= 1 ? 0 : 1 + ((cycle - 2) % 3));
 
 // ---------- Ajudas ----------
 
-const layer = (p: Pix, depth: number, opt: Partial<Layer> = {}): Layer => ({ canvas: p.flush(), depth, ...opt });
-const tile = () => new Pix(TILE, VIEW_H, true);
+export const layer = (p: Pix, depth: number, opt: Partial<Layer> = {}): Layer => ({ canvas: p.flush(), depth, ...opt });
+export const tile = () => new Pix(TILE, VIEW_H, true);
 /** Repete `draw` ao longo da textura com espaçamento irregular. */
-function along(count: number, rng: Rng, draw: (x: number, i: number) => void) {
+export function along(count: number, rng: Rng, draw: (x: number, i: number) => void) {
   for (let i = 0; i < count; i++) draw((i + rng() * 0.55) * (TILE / count), i);
 }
 
-interface Ctx { c: Palette; rng: Rng; tone: (k: number, contrast?: number, lit?: boolean) => Tone; haze: (k: number) => Color; side: number }
+export interface Ctx { c: Palette; rng: Rng; tone: (k: number, contrast?: number, lit?: boolean) => Tone; haze: (k: number) => Color; side: number }
 
-function context(id: Scenery, mood: number, seed: number, side: number): Ctx {
+export function context(id: Scenery, mood: number, seed: number, side: number): Ctx {
   const c = PALETTES[id][mood], haze = (k: number) => mix(c.dark, c.haze, k);
   return { c, haze, side, rng: seeded(seed + mood * 101), tone: (k, contrast = 1 - k * 0.72, lit = false) => toneOf(haze(k), c.light, contrast, side, lit ? c.window : null) };
 }
 
-function sky(c: Palette, stars: number, rng: Rng): HTMLCanvasElement {
+export function sky(c: Palette, stars: number, rng: Rng): HTMLCanvasElement {
   const p = new Pix(VIEW_W + 40, VIEW_H);
   p.gradient(0, 214, c.sky, 12);
   p.rect(0, 214, p.w, 46, c.sky[c.sky.length - 1]);
@@ -122,12 +147,12 @@ function sky(c: Palette, stars: number, rng: Rng): HTMLCanvasElement {
   return p.flush();
 }
 
-const fire = (c: Palette, x: number, y: number, size: number, strip: Strip, radius = size * 3.4, alpha = 0.55): Prop[] => [
+export const fire = (c: Palette, x: number, y: number, size: number, strip: Strip, radius = size * 3.4, alpha = 0.55): Prop[] => [
   { x, y, strip, fps: 11, glow: { radius, color: c.fire[2], alpha }, sparks: { rate: size / 9, power: size * 1.6, colors: c.fire.slice(0, 4) } },
 ];
 
 /** Restos do mundo antigo na linha do chão: lápides, espadas, elmos e escudos. */
-function relics(p: Pix, tone: Tone, spots: number[], rng: Rng) {
+export function relics(p: Pix, tone: Tone, spots: number[], rng: Rng) {
   for (const x of spots) {
     const y = GROUND_Y + 2, roll = rng();
     if (roll < 0.4) {
@@ -156,7 +181,7 @@ export function bonfire(p: Pix, x: number, y: number, tone: Tone, c: Palette) {
 }
 
 /** Espelha as camadas de trás onde `mask` pede: poças, água e mármore polido. */
-function reflect(p: Pix, sources: Pix[], c: Palette, mask: (x: number, y: number) => number, stretch = 1.7) {
+export function reflect(p: Pix, sources: Pix[], c: Palette, mask: (x: number, y: number) => number, stretch = 1.7) {
   const read = (x: number, y: number): Color => {
     for (const s of sources) { const v = s.data[y * TILE + x]; if (v >>> 24 > 200) return ((v & 255) << 16) | (v & 0xff00) | ((v >> 16) & 255); }
     const t = Math.max(0, Math.min(0.999, y / 214)) * (c.sky.length - 1), i = Math.floor(t);
@@ -173,7 +198,7 @@ function reflect(p: Pix, sources: Pix[], c: Palette, mask: (x: number, y: number
 
 const ROWS = [0, 3, 8, 15, 25, 38, 56], WIDTHS = [24, 30, 36, 45, 60, 72];
 /** Lajes que crescem em direção à câmera, cada uma com seu tom, borda e rachaduras. */
-function slabs(p: Pix, tone: Tone, polish: number, grime: Color, checker = false) {
+export function slabs(p: Pix, tone: Tone, polish: number, grime: Color, checker = false) {
   let row = 0;
   for (let y = 0; y < VIEW_H - GROUND_Y; y++) {
     while (y >= ROWS[row + 1]) row++;
@@ -200,7 +225,7 @@ function slabs(p: Pix, tone: Tone, polish: number, grime: Color, checker = false
   for (let x = 0; x < TILE; x++) if (hash(x >> 2, 3) < 0.86) p.set(x, GROUND_Y - 1, at(tone, 0.7));
 }
 
-const crowsOf = (c: Ctx, k = 0.3) => crow(c.haze(k));
+export const crowsOf = (c: Ctx, k = 0.3) => crow(c.haze(k));
 
 // ---------- Cenas ----------
 
@@ -525,6 +550,6 @@ function abyss(mood: number): Scene {
   };
 }
 
-const BUILDERS: Record<Scenery, (mood: number) => Scene> = { ramparts, swamp, cathedral: cathedralScene, abyss };
-/** `cycle` é a volta pelas quatro zonas: cada uma muda o céu, a luz e o arranjo das ruínas. */
+const BUILDERS: Record<Scenery, (mood: number) => Scene> = { ramparts, swamp, cathedral: cathedralScene, abyss, frost, grove, crypt, altar };
+/** `cycle` é a volta por todas as zonas: cada uma muda o céu, a luz e o arranjo das ruínas. */
 export const buildScene = (id: Scenery, cycle = 1): Scene => BUILDERS[id](moodOf(cycle));
