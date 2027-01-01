@@ -13,6 +13,19 @@ export const TICK = 0.1;
 
 export type Talents = Record<string, number>;
 
+/** O que o grupo faz sem esperar o jogador. */
+export interface Orders {
+  /** Gasta as cinzas em níveis depois de cada vitória. */
+  level: boolean;
+  /** Depois de uma derrota, volta a avançar passado um tempo. */
+  retry: boolean;
+  /** Depois de uma derrota, junta cinzas no último chefe vencido. */
+  boss: boolean;
+}
+export const ORDER_IDS = ['level', 'retry', 'boss'] as const satisfies (keyof Orders)[];
+/** Segundos de descanso entre a derrota e a nova tentativa. */
+export const RETRY_SECONDS = 300;
+
 export interface Save {
   version: 1;
   gold: number;
@@ -20,6 +33,10 @@ export interface Save {
   maxStage: number;
   /** true: avança ao vencer. false: repete a fase atual para juntar cinzas. */
   pushing: boolean;
+  /** O avanço parou por derrota, e não por escolha do jogador. */
+  fallen: boolean;
+  /** null: o jogador ainda não decidiu. */
+  orders: Orders | null;
   /** Nível de cada herói já desbloqueado. */
   levels: Partial<Record<HeroId, number>>;
   talents: Partial<Record<HeroId, Talents>>;
@@ -90,11 +107,11 @@ export interface Battle {
   quiet: boolean;
 }
 
-export interface Game { save: Save; battle: Battle; events: GameEvent[]; rng: () => number }
+export interface Game { save: Save; battle: Battle; events: GameEvent[]; rng: () => number; /** Segundos desde a derrota. */ rest: number; /** Cinzas gastas pelas ordens desde que o jogo abriu. */ spent: number }
 
 export function newSave(now = 0): Save {
   return {
-    version: 1, gold: 0, stage: 1, maxStage: 1, pushing: true,
+    version: 1, gold: 0, stage: 1, maxStage: 1, pushing: true, fallen: false, orders: null,
     levels: { knight: 1, priestess: 1, pyromancer: 1 }, talents: {}, gear: {}, bag: [], shards: 0, autoSalvage: -1, nextItem: 1,
     party: ['knight', 'priestess', 'pyromancer'],
     bestStage: 1, memories: {}, plan: {}, souls: 0, legacy: {}, rebirths: 0, lastSeen: now,
@@ -102,7 +119,7 @@ export function newSave(now = 0): Save {
 }
 
 export function createGame(save: Save, rng: () => number = Math.random): Game {
-  const game: Game = { save, rng, events: [], battle: { heroes: [], enemies: [], phase: 'march', time: 0, procs: [], quiet: false } };
+  const game: Game = { save, rng, events: [], rest: 0, spent: 0, battle: { heroes: [], enemies: [], phase: 'march', time: 0, procs: [], quiet: false } };
   unlockHeroes(game);
   startBattle(game);
   return game;
@@ -535,6 +552,7 @@ function act(game: Game, unit: Unit): void {
 export function tick(game: Game): void {
   const { battle, save } = game;
   battle.time += TICK;
+  if (save.fallen) game.rest += TICK;
 
   if (battle.phase === 'march') {
     if (battle.time >= (battle.enemies.some((e) => e.boss) ? BALANCE.bossMarchSeconds : BALANCE.marchSeconds)) {
@@ -546,7 +564,10 @@ export function tick(game: Game): void {
   }
   if (battle.phase !== 'fight') {
     const pause = battle.phase === 'victory' && battle.enemies.some((e) => e.boss) ? BALANCE.bossVictorySeconds : BALANCE.pauseSeconds[battle.phase];
-    if (battle.time >= pause) startBattle(game);
+    if (battle.time < pause) return;
+    // Espera a luta em curso acabar: a nova tentativa nunca corta um combate.
+    if (retryIn(game) === 0) Object.assign(save, { stage: save.maxStage, pushing: true, fallen: false });
+    startBattle(game);
     return;
   }
 
@@ -568,25 +589,48 @@ export function tick(game: Game): void {
       save.bestStage = Math.max(save.bestStage, save.maxStage);
       unlockHeroes(game);
     }
+    if (save.orders?.level) {
+      const before = save.gold;
+      levelParty(game);
+      game.spent += before - save.gold;
+    }
   } else if (!battle.heroes.some(isAlive) || battle.time >= BALANCE.maxFightSeconds) {
     battle.phase = 'defeat';
     battle.time = 0;
     // Recua e passa a juntar cinzas, até o jogador decidir avançar de novo.
-    save.stage = Math.max(1, save.stage - 1);
+    const boss = Math.floor((save.maxStage - 1) / STAGES_PER_ZONE) * STAGES_PER_ZONE;
+    save.stage = save.pushing && save.orders?.boss && boss ? boss : Math.max(1, save.stage - 1);
+    if (save.pushing) { save.fallen = true; game.rest = 0; }
     save.pushing = false;
   }
+}
+
+/** Segundos até o grupo tentar de novo por conta própria, ou null se vai esperar o jogador. */
+export const retryIn = (game: Game): number | null => (game.save.fallen && game.save.orders?.retry ? Math.max(0, RETRY_SECONDS - game.rest) : null);
+
+/** Retrato do progresso, para contar depois o que mudou na ausência do jogador. */
+export const snapshot = ({ save, spent }: Game) => ({ gold: save.gold + spent, maxStage: save.maxStage, nextItem: save.nextItem, shards: save.shards, levels: { ...save.levels } });
+export type Snapshot = ReturnType<typeof snapshot>;
+export function changesSince(game: Game, from: Snapshot) {
+  const { save } = game, now = snapshot(game), ids = HERO_IDS.filter((id) => save.levels[id] !== undefined);
+  return {
+    gold: now.gold - from.gold, stages: now.maxStage - from.maxStage, items: now.nextItem - from.nextItem, shards: now.shards - from.shards,
+    joined: ids.filter((id) => from.levels[id] === undefined),
+    levels: ids.reduce((n, id) => n + (from.levels[id] === undefined ? 0 : save.levels[id]! - from.levels[id]!), 0),
+  };
 }
 
 /** Simula um período inteiro de uma vez (aba em segundo plano ou jogo fechado). */
 export function advance(game: Game, seconds: number): { seconds: number; gold: number; stages: number; items: number; shards: number } {
   const simulated = Math.min(Math.max(0, seconds), offlineHours(game.save.legacy) * 3600);
-  const { gold, maxStage, nextItem, shards } = game.save;
+  const before = snapshot(game);
   for (let i = Math.round(simulated / TICK); i > 0; i--) {
     game.events.length = 0;
     tick(game);
   }
   game.events.length = 0;
-  return { seconds: simulated, gold: game.save.gold - gold, stages: game.save.maxStage - maxStage, items: game.save.nextItem - nextItem, shards: game.save.shards - shards };
+  const { gold, stages, items, shards } = changesSince(game, before);
+  return { seconds: simulated, gold, stages, items, shards };
 }
 
 // ---------- Ações do jogador ----------
@@ -751,7 +795,7 @@ export function goToStage(game: Game, stage: number): boolean {
   const { save } = game;
   if (stage < 1 || stage > save.maxStage || stage === save.stage) return false;
   save.stage = stage;
-  save.pushing = false;
+  save.pushing = save.fallen = false;
   startBattle(game);
   return true;
 }
@@ -783,7 +827,7 @@ export function rebirth(game: Game): number {
     save.memories[id] = Math.max(save.memories[id] ?? 1, level);
     if (save.talents[id]) save.plan[id] = save.talents[id];
   }
-  Object.assign(save, { gold: 0, stage: 1, maxStage: 1, pushing: true, talents: {} });
+  Object.assign(save, { gold: 0, stage: 1, maxStage: 1, pushing: true, fallen: false, talents: {} });
   awaken(game);
   return souls;
 }
@@ -830,6 +874,7 @@ export function toggleParty(game: Game, id: HeroId): boolean {
 export function setPushing(game: Game, pushing: boolean): void {
   const { save } = game;
   save.pushing = pushing;
+  save.fallen = false;
   if (pushing && save.stage < save.maxStage) {
     save.stage = save.maxStage;
     startBattle(game);

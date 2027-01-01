@@ -10,15 +10,16 @@ import { openMixer, readQuality, speaker } from './mixer';
 import { DANGERS, openCodex } from './codex';
 import { HEROES, HERO_IDS, MAX_PARTY, STAGES_PER_ZONE, type HeroId } from './data';
 import {
-  TICK, advance, className, createGame, heroStats, freePoints, levelCost, levelUp, maxAffordable, newSave, rebirth, setPushing, tick, toggleParty, zoneOf,
-  type Battle, type Game, type GameEvent,
+  RETRY_SECONDS, TICK, advance, changesSince, className, createGame, snapshot, heroStats, freePoints, levelCost, levelUp, maxAffordable, newSave, rebirth, setPushing, tick, toggleParty, zoneOf,
+  type Battle, type Game, type GameEvent, type Save, type Snapshot,
 } from './engine';
 import { describeMods } from './describe';
 import { compact, duration } from './format';
 import { LEGENDARY, RARITIES, SLOTS, SLOT_NAMES, itemName } from './gear';
 import { REBIRTH_STAGE, soulsFor } from './legacy';
 import { activeBonds } from './lore';
-import { backupSave, decodeSave, encodeSave, loadSave, storeSave } from './save';
+import { retryMinutes, setAllOrders, startOrders } from './orders';
+import { DAILY, claimSave, decodeSave, encodeSave, keepCopy, loadSave, ownsSave, parseSave, reach, readCopies, storeSave, type Copy } from './save';
 import { MINI, desktop, startMini } from './mini';
 import { openShrine, shrineCall, souls } from './shrine';
 import { openTree } from './tree';
@@ -26,7 +27,11 @@ import { Stage } from './view/stage';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
-const game: Game = createGame(loadSave(Date.now()));
+claimSave();
+const stored = loadSave();
+const game: Game = createGame(stored.save ?? newSave(Date.now()));
+/** Parado, sem simular nem gravar: o jogo está em outra aba, ou falta decidir o que fazer com um progresso ilegível. */
+let halted = stored.broken;
 const sound = new Sound();
 let stage: Stage | null = null;
 let buyAmount = 1;
@@ -69,8 +74,13 @@ function nextBanner() {
   bannerTimer = window.setTimeout(nextBanner, 2600);
 }
 
-function note(title: string, text: string, actions: [string, (() => void) | null][]) {
+/** `locked`: só sai pelos botões. `onClose` roda ao fechar, por qualquer caminho. */
+function note(title: string, text: string, actions: [string, (() => void) | null][], { locked = false, kind = '', onClose }: { locked?: boolean; kind?: string; onClose?: () => void } = {}) {
   const box = $<HTMLDialogElement>('note');
+  box.dataset.kind = kind;
+  box.oncancel = (e) => { if (locked) e.preventDefault(); };
+  // O navegador deixa um segundo Esc fechar à força: enquanto falta a escolha, a janela volta.
+  box.onclose = () => { if (locked && halted) { if (!box.open) box.showModal(); return; } onClose?.(); if (trip && kind !== 'trip') tellTrip(); };
   box.innerHTML = `<h2>${title}</h2><p>${text}</p><div class="row"></div>`;
   for (const [label, run] of actions) {
     const b = document.createElement('button');
@@ -130,6 +140,7 @@ function refreshPortrait(card: Card, id: HeroId) {
 function setText(el: HTMLElement, text: string) { if (el.textContent !== text) el.textContent = text; }
 
 let drawMini: (() => void) | undefined;
+const drawOrders = startOrders(game, () => { save(); refresh(); });
 
 function refresh() {
   const { save } = game;
@@ -178,11 +189,13 @@ function refresh() {
   }
 
   drawMini?.();
+  drawOrders();
   const { zone, cycle, step } = zoneOf(save.stage);
   setText($('zone'), zone.name + (cycle > 1 ? ` · ciclo ${cycle}` : ''));
   setText($('step'), `Fase ${save.stage} · ${step === STAGES_PER_ZONE ? 'chefe' : `${step} de ${STAGES_PER_ZONE}`}`);
   const push = $('push');
-  setText(push, save.pushing ? 'Parar e juntar cinzas' : `Avançar à fase ${save.maxStage}`);
+  const wait = retryMinutes(game);
+  setText(push, save.pushing ? 'Parar e juntar cinzas' : wait ? `Avançar já (ou em ${wait} min)` : `Avançar à fase ${save.maxStage}`);
   push.classList.toggle('go', !save.pushing);
 
   const boss = game.battle.enemies.find((e) => e.boss);
@@ -241,7 +254,11 @@ function announce(events: GameEvent[]) {
   if (battle.phase !== shownPhase) {
     shownPhase = battle.phase;
     if (battle.phase === 'defeat') sound.play({ name: 'defeat' });
-    if (battle.phase === 'defeat') banner('As cinzas te chamam', 'O grupo recua. Fique mais forte e volte a avançar.', true);
+    if (battle.phase === 'defeat') {
+      const wait = retryMinutes(game);
+      banner('As cinzas te chamam', wait ? `O grupo recua e tenta de novo em ${RETRY_SECONDS / 60} minutos.` : 'O grupo recua. Fique mais forte e volte a avançar.', true);
+      if (!game.save.orders && !MINI) setTimeout(offerOrders, 2800);
+    }
     const boss = battle.phase === 'victory' && battle.enemies[0].boss;
     if (boss) setTimeout(() => sound.play({ name: 'triumph', gain: 0.8 }), 1500);
     if (legend) banner(legend, boss ? `${battle.enemies[0].name} tombou e deixou um item lendário.` : 'Um item lendário caiu.');
@@ -251,6 +268,7 @@ function announce(events: GameEvent[]) {
 
 function step() {
   const now = Date.now();
+  if (halted) { last = now; return; }
   const elapsed = Math.max(0, (now - last) / 1000);
   last = now;
   // Aba suspensa ou computador dormindo: recupera tudo de uma vez.
@@ -271,18 +289,115 @@ function step() {
   }
 }
 
+// ---------- Ausência ----------
+
+/** Do momento em que o jogador saiu até ele ler o resumo. Ausências seguidas somam numa só. */
+let trip: { from: Snapshot; at: number; skipped: number } | null = null;
+const startTrip = (at = Date.now()) => { trip ??= { from: snapshot(game), at, skipped: 0 }; };
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} e ${names.at(-1)}` : names[0]);
+
 function catchUp(seconds: number) {
-  const result = advance(game, seconds);
+  startTrip(Date.now() - seconds * 1000);
+  trip!.skipped += seconds - advance(game, seconds).seconds;
   refresh();
-  if (seconds < 60) return;
-  // Na faixa não cabe uma janela: o resumo passa como aviso.
-  if (MINI) { banner('O grupo não parou', `${compact(result.gold)} cinzas em ${duration(result.seconds)}`); return; }
-  const capped = seconds > result.seconds + 60 ? ` (o limite é ${duration(result.seconds)})` : '';
-  note('Enquanto você descansava', `O grupo lutou por ${duration(result.seconds)}${capped} e juntou <b>${compact(result.gold)} cinzas</b>${result.stages ? `, avançando ${result.stages} ${result.stages === 1 ? 'fase' : 'fases'}` : ''}.${result.items ? ` Encontrou ${result.items} ${result.items === 1 ? 'item' : 'itens'}${result.shards ? ` e guardou ${compact(result.shards)} fragmentos dos que não couberam` : ''}.` : ''}`, [['Seguir viagem', () => {}]]);
+  if (!document.hidden && !resting) tellTrip();
 }
 
+/** Conta o que houve: quanto rendeu, quem chegou, onde o grupo parou e o que espera decisão. */
+function tellTrip() {
+  const box = $<HTMLDialogElement>('note');
+  if (!trip || (box.open && box.dataset.kind !== 'trip')) return;
+  const total = (Date.now() - trip.at) / 1000;
+  if (total < 60) { trip = null; return; }
+  const state = game.save, { gold, stages, items, shards, joined, levels } = changesSince(game, trip.from), fought = total - trip.skipped;
+  // Na faixa não cabe uma janela: o resumo passa como aviso.
+  if (MINI) { trip = null; banner('O grupo não parou', `${compact(gold)} cinzas em ${duration(fought)}${stages ? `, ${plural(stages, 'fase', 'fases')} adiante` : ''}`); return; }
+  const lines = [`O grupo lutou por ${duration(fought)}${trip.skipped > 60 ? ' (o máximo por vez)' : ''} e juntou <b>${compact(gold)} cinzas</b>${stages ? `, avançando ${plural(stages, 'fase', 'fases')}` : ''}${levels ? `${stages ? ' e' : ','} subindo ${plural(levels, 'nível', 'níveis')}` : ''}.`];
+  if (items) lines.push(`Encontrou ${plural(items, 'item', 'itens')}${shards > 0 ? ` e guardou ${compact(shards)} fragmentos dos que não ficaram` : ''}.`);
+  if (joined.length) lines.push(`<b>${listed(joined.map((id) => HEROES[id].name))}</b> ${joined.length > 1 ? 'chegaram' : 'chegou'} e ${joined.length > 1 ? 'esperam' : 'espera'} ser ${joined.length > 1 ? 'convocados' : 'convocado'}.`);
+  const wait = retryMinutes(game);
+  if (state.fallen) lines.push(`Caiu na fase ${state.maxStage} e agora junta cinzas na fase ${state.stage}${wait ? '. Vai tentar de novo sozinho' : ', até você mandar avançar'}.`);
+  const points = state.party.filter((id) => freePoints(state, id) > 0), better = state.party.filter((id) => SLOTS.some((s) => hasBetter(game, id, s)));
+  if (points.length) lines.push(`Talentos por escolher: ${listed(points.map((id) => HEROES[id].name))}.`);
+  if (better.length) lines.push(`Há itens melhores para ${listed(better.map((id) => HEROES[id].name))}.`);
+  note('Enquanto você descansava', lines.join('<br>'), [
+    ...(state.fallen && !wait ? [['Avançar de novo', () => { setPushing(game, true); refresh(); }] as [string, () => void]] : []),
+    ...(state.fallen && !state.orders ? [['Ligar as ordens do grupo', () => { setAllOrders(game, true); save(); refresh(); }] as [string, () => void]] : []),
+    ['Seguir viagem', () => {}],
+  ], { kind: 'trip', onClose: () => { trip = null; } });
+}
+
+/** Na primeira derrota, uma vez só: oferece as ordens. */
+function offerOrders() {
+  if (game.save.orders || halted || document.querySelector('dialog[open]')) return;
+  const decide = (on: boolean) => () => { setAllOrders(game, on); save(); refresh(); };
+  note('O grupo pode se virar sozinho', `Com as ordens ligadas, ele sobe níveis com as cinzas que junta, repete o último chefe vencido e tenta avançar de novo ${RETRY_SECONDS / 60} minutos depois de cair. Dá para mudar cada uma abaixo da cena.`, [
+    ['Eu comando', decide(false)], ['Ligar as ordens', decide(true)],
+  ]);
+}
+
+// ---------- Progresso ----------
+
 function save() {
+  if (halted) return;
+  if (!ownsSave()) { retire(); return; }
   if (!storeSave(game.save, Date.now())) setText($('saved'), 'Este navegador bloqueou o armazenamento: o progresso some ao fechar a página.');
+}
+
+/** Troca a partida inteira, sem recarregar a página. */
+function replaceGame(next: Save) {
+  const fresh = createGame(next);
+  Object.assign(game, { save: fresh.save, battle: fresh.battle, events: [], rest: 0, spent: 0 });
+  shownZone = '';
+  shownBattle = shownPhase = null;
+  bellRung = next.maxStage >= REBIRTH_STAGE;
+  trip = null;
+  pendingTime = 0;
+  last = Date.now();
+}
+
+/** Recomeça de onde um progresso guardado parou. */
+function resume(next: Save) {
+  const away = next.lastSeen ? (Date.now() - next.lastSeen) / 1000 : 0;
+  replaceGame(next);
+  if (away > 5) catchUp(away);
+  refresh();
+}
+
+const pauseScene = (on: boolean) => { stage?.rest(on); sound.rest(on); };
+
+/** Outra aba assumiu: esta para, para uma não gravar por cima da outra. */
+function retire() {
+  if (halted) return;
+  halted = true;
+  pauseScene(true);
+  note('O jogo está aberto em outra aba', 'Esta aqui parou, para uma não apagar o progresso da outra.', [['Jogar aqui', () => {
+    claimSave();
+    const { save: now } = loadSave();
+    halted = false;
+    pauseScene(false);
+    for (const d of document.querySelectorAll<HTMLDialogElement>('dialog[open]')) d.close();
+    if (now) resume(now);
+  }]], { locked: true });
+}
+addEventListener('storage', (e) => { if (e.key?.endsWith('.dono') && !ownsSave()) retire(); });
+
+const copyName = (c: Copy) => {
+  const s = parseSave(c.raw)!, when = c.at ? new Date(c.at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'data desconhecida';
+  return { title: `Fase ${s.maxStage}${s.rebirths ? `, vida ${s.rebirths + 1}` : ''}`, detail: `${when} · ${c.why === DAILY ? 'cópia automática' : c.why}` };
+};
+/** Uma cópia antiga volta sem contar o tempo que ficou guardada. */
+const restore = (c: Copy) => { replaceGame({ ...parseSave(c.raw)!, lastSeen: 0 }); save(); refresh(); };
+
+/** O progresso guardado não pôde ser lido: nada é gravado até o jogador escolher. */
+function askBroken() {
+  if (MINI && desktop) { desktop.mode('full'); return; }
+  const copies = readCopies().sort((a, b) => reach(b) - reach(a)).slice(0, 3), go = (run: () => void) => () => { halted = false; run(); save(); refresh(); };
+  note('Não consegui ler o seu progresso', `O arquivo guardado está danificado ou é de uma versão mais nova do jogo. Ele continua guardado, intacto. ${copies.length ? 'Escolha de onde seguir:' : 'Não há cópia de segurança neste lugar. Se você tem um código de "Levar progresso", comece e cole o código lá.'}`, [
+    ...copies.map((c): [string, () => void] => { const n = copyName(c); return [`${n.title} (${n.detail.split(' · ')[0]})`, go(() => restore(c))]; }),
+    ['Começar do zero', go(() => {})],
+  ], { locked: true });
 }
 
 for (const b of document.querySelectorAll<HTMLButtonElement>('#amount button')) {
@@ -330,13 +445,11 @@ $('open-sound').onclick = () => openMixer(sound, drawSpeaker, (q) => stage?.setQ
 $('open-codex').onclick = () => openCodex(game);
 $('step').onclick = () => openStages(game, () => { save(); refresh(); });
 $('push').onclick = () => { setPushing(game, !game.save.pushing); refresh(); };
-$('reset').onclick = () => note('Recomeçar do zero?', 'Todos os níveis, talentos, equipamentos, cinzas e o Legado serão apagados. Não há como desfazer.', [
+$('reset').onclick = () => note('Recomeçar do zero?', 'Todos os níveis, talentos, equipamentos, cinzas e o Legado serão apagados. Uma cópia fica em "Cópias de segurança".', [
   ['Manter progresso', null],
   ['Apagar tudo', () => {
-    const fresh = createGame(newSave(Date.now()));
-    Object.assign(game, { save: fresh.save, battle: fresh.battle, events: [] });
-    shownZone = '';
-    bellRung = false;
+    keepCopy(game.save, 'antes de recomeçar', Date.now());
+    replaceGame(newSave(Date.now()));
     save();
     refresh();
   }],
@@ -363,36 +476,49 @@ $('carry').onclick = () => {
       setText($('code-why'), `O código está na fase ${next.maxStage}. O progresso daqui, na fase ${game.save.maxStage}, será substituído.`);
       return;
     }
-    backupSave();
-    const fresh = createGame(next);
-    Object.assign(game, { save: fresh.save, battle: fresh.battle, events: [] });
-    shownZone = '';
-    bellRung = next.maxStage >= REBIRTH_STAGE;
+    keepCopy(game.save, 'antes de trocar o progresso', Date.now());
     $<HTMLDialogElement>('note').close();
+    replaceGame({ ...next, lastSeen: 0 });
     save();
     refresh();
   });
+};
+
+$('copies').onclick = () => {
+  const copies = readCopies();
+  note('Cópias de segurança', `O jogo guarda até cinco cópias neste lugar: uma automática a cada 12 horas e outra sempre que o progresso é trocado ou apagado.${copies.length ? '' : '<br>Ainda não há nenhuma.'}<ul class="copies">${copies.map((c, i) => { const n = copyName(c); return `<li><span>${n.title}<small>${n.detail}</small></span><button type="button" data-copy="${i}">Restaurar</button></li>`; }).join('')}</ul>`, [['Fechar', null]]);
+  for (const b of $('note').querySelectorAll<HTMLButtonElement>('[data-copy]')) b.onclick = () => {
+    if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Confirmar'; return; }
+    keepCopy(game.save, 'antes de restaurar', Date.now());
+    $<HTMLDialogElement>('note').close();
+    restore(copies[Number(b.dataset.copy)]);
+  };
 };
 
 if (desktop) {
   setText($('saved'), 'O progresso fica salvo neste computador.');
   $('to-mini').hidden = false;
   $('to-mini').onclick = () => { save(); desktop!.mode('mini'); };
-  desktop.onRest((on) => { resting = on; stage?.rest(on); sound.rest(on); if (on) save(); });
+  desktop.onRest((on) => { resting = on; pauseScene(on || halted); if (on) { save(); startTrip(); } else { step(); tellTrip(); } });
 }
 if (MINI) drawMini = startMini(game, sound, () => { save(); refresh(); });
 
-const away = game.save.lastSeen ? (Date.now() - game.save.lastSeen) / 1000 : 0;
-if (away > 5) catchUp(away);
+if (stored.broken) askBroken();
+else if (stored.save) {
+  keepCopy(stored.save, DAILY, Date.now());
+  const away = game.save.lastSeen ? (Date.now() - game.save.lastSeen) / 1000 : 0;
+  if (away > 5) catchUp(away);
+}
 refresh();
 last = Date.now();
+setInterval(() => { if (!halted) keepCopy(game.save, DAILY, Date.now()); }, 3600_000);
 setInterval(step, 100);
 setInterval(save, 10_000);
 addEventListener('pagehide', save);
-document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { save(); startTrip(); } else { step(); tellTrip(); } });
 
 const fonts = import.meta.env.MODE === 'desktop' ? import('./fonts') : Promise.resolve();
-fonts.then(() => Stage.create($('stage'), game)).then((s) => { stage = s; if (MINI) s.setMini(); s.rest(resting); s.onCue = sound.play; s.setQuality(readQuality()); }, (error) => {
+fonts.then(() => Stage.create($('stage'), game)).then((s) => { stage = s; if (MINI) s.setMini(); s.rest(resting || halted); s.onCue = sound.play; s.setQuality(readQuality()); }, (error) => {
   console.error(error);
   banner('Sem imagem', 'Este navegador não oferece WebGL. O grupo segue lutando mesmo assim.');
 });

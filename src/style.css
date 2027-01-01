@@ -238,3 +238,17 @@ html:has(body.mini) { background: transparent; overflow: hidden; }
 #s-sound, #s-size, #s-hide { width: 24px; padding: 0 !important; display: grid; place-items: center; flex: none; }
 #s-sound svg { width: 14px; height: 14px; }
 #s-open i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #e8b04a; margin-left: 5px; vertical-align: 1px; }
+#strip button[aria-pressed=true] { background: var(--ash); color: #1a1412; }
+#s-auto i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #e8b04a; margin-left: 5px; vertical-align: 1px; }
+
+#orders { display: grid; grid-template-columns: auto repeat(3, 1fr); align-items: center; gap: 8px; margin-top: 12px; }
+#orders b { font: 700 16px var(--title); color: var(--ash); margin-right: 6px; }
+#orders button { text-align: left; line-height: 1.2; padding: 6px 12px 6px 34px; position: relative; }
+#orders button::before { content: ''; position: absolute; left: 12px; top: 50%; width: 10px; height: 10px; margin-top: -6px; border: 1px solid var(--dim); }
+#orders [aria-pressed=true] { border-color: var(--ash); }
+#orders [aria-pressed=true]::before { background: var(--ash); border-color: var(--ash); }
+#orders small { display: block; margin: 0; color: var(--dim); font-weight: 400; }
+@media (max-width: 680px) { #orders { grid-template-columns: 1fr; gap: 6px; } }
+.copies { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
+.copies li { display: flex; justify-content: space-between; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+.copies small { display: block; margin: 0; color: var(--dim); }

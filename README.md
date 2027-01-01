@@ -25,6 +25,12 @@ npm run pack -- --platform=win32 --arch=x64   # pacote em desktop/out/
 
 O progresso do app é separado do navegador; "Levar progresso", no rodapé do jogo completo, copia de um para o outro. A faixa também abre no navegador, sem os recursos de janela, em `/?mini`.
 
+## Ordens e proteção do progresso
+
+As ordens do grupo (`src/orders.ts`) ligam três automatismos: subir níveis após cada vitória, tentar de novo 5 minutos depois de cair e juntar cinzas no último chefe vencido. Só valem quando o grupo parou por derrota; quem mandou parar é obedecido.
+
+O save fica no `localStorage`. Só uma aba por vez é dona dele (a última aberta), um save ilegível nunca é apagado sem o jogador escolher, e até cinco cópias de segurança ficam guardadas no mesmo lugar.
+
 ## Renascimento
 
 Depois de derrotar Azgaroth (fase 40), o grupo pode renascer: fase, níveis, cinzas e talentos voltam ao começo em troca de almas, gastas em melhorias permanentes (`src/legacy.ts`, janela em `src/shrine.ts`). Heróis, itens, fragmentos e memórias ficam, e os talentos antigos são reaprendidos sozinhos.
@@ -39,6 +45,7 @@ Depois de derrotar Azgaroth (fase 40), o grupo pode renascer: fase, níveis, cin
 | `src/gear.ts` | Itens: raridades, atributos, lendários, chances de queda e aprimoramento. |
 | `src/sets.ts` | Conjuntos de classe: três por herói, com bônus de duas e três peças. |
 | `src/describe.ts` | Gera os textos das habilidades a partir dos dados. |
+| `src/orders.ts` | Botões das ordens do grupo. |
 | `src/mini.ts` | Faixa de desktop: poucos botões e a ponte com o app. |
 | `src/save.ts` | Leitura e validação do save. |
 | `src/art/` | Pixel art gerada por código: rasterizador (`pix`), volumes e luz (`body`), personagens (`figures`, `looks`, `rig`, `heads`, `arms`, `wear`), golpes, gestos e quedas (`moves`), aparência dos equipamentos (`dress`), ícones (`icons`) e cenários (`scenery`, `depths`, `pieces`, `backdrops`). |

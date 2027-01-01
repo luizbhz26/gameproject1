@@ -1,5 +1,5 @@
 import { HERO_IDS, MAX_PARTY, type HeroId } from './data';
-import { allNodes, newSave, spentPoints, totalPoints, type Save, type Talents } from './engine';
+import { ORDER_IDS, allNodes, spentPoints, totalPoints, type Orders, type Save, type Talents } from './engine';
 import { LEGACY, LEGACY_IDS, type Legacy } from './legacy';
 import { BAG_SIZE, LEGENDARY, SLOTS, canWear, parseItem, type Item } from './gear';
 
@@ -9,10 +9,6 @@ const KEY = 'gameproject1.save';
 export const encodeSave = (save: Save) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(save))));
 export function decodeSave(code: string): Save | null {
   try { return parseSave(new TextDecoder().decode(Uint8Array.from(atob(code.replace(/\s+/g, '')), (c) => c.charCodeAt(0)))); } catch { return null; }
-}
-/** Guarda o save atual antes de trocá-lo por outro. */
-export function backupSave() {
-  try { localStorage.setItem(`${KEY}.anterior`, localStorage.getItem(KEY) ?? ''); } catch { /* sem armazenamento */ }
 }
 
 const isCount = (v: unknown, min: number): v is number => typeof v === 'number' && Number.isFinite(v) && v >= min;
@@ -66,7 +62,9 @@ export function parseSave(raw: string): Save | null {
     const maxStage = Math.floor(data.maxStage);
     return {
       version: 1, gold: data.gold, maxStage, stage: Math.min(Math.floor(data.stage), maxStage),
-      pushing: data.pushing !== false, levels, talents, gear, bag,
+      pushing: data.pushing !== false, fallen: data.fallen === true && data.pushing === false,
+      orders: data.orders && typeof data.orders === 'object' ? Object.fromEntries(ORDER_IDS.map((id) => [id, data.orders[id] === true])) as unknown as Orders : null,
+      levels, talents, gear, bag,
       shards: isCount(data.shards, 0) ? Math.floor(data.shards) : 0, autoSalvage,
       nextItem: Math.max(isCount(data.nextItem, 1) ? Math.floor(data.nextItem) : 1, ...[...seen].map((id) => id + 1)), party,
       bestStage: Math.max(maxStage, isCount(data.bestStage, 1) ? Math.floor(data.bestStage) : 1), memories, plan,
@@ -78,17 +76,28 @@ export function parseSave(raw: string): Save | null {
   }
 }
 
-// O armazenamento pode estar bloqueado (modo privado, iframe); o jogo continua sem salvar.
-export function loadSave(now: number): Save {
+// ---------- Armazenamento ----------
+// Pode estar bloqueado (modo privado, iframe); o jogo continua sem salvar.
+
+/** `broken`: havia um progresso guardado, mas não deu para ler. */
+export function loadSave(): { save: Save | null; broken: boolean } {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) {
-      const save = parseSave(raw);
-      if (save) return save;
-      localStorage.setItem(`${KEY}.corrompido`, raw);
-    }
-  } catch { /* sem armazenamento */ }
-  return newSave(now);
+    if (!raw) return { save: null, broken: false };
+    const save = parseSave(raw);
+    if (!save) localStorage.setItem(`${KEY}.corrompido`, raw);
+    return { save, broken: !save };
+  } catch {
+    return { save: null, broken: false };
+  }
+}
+
+/** Só uma aba é dona do progresso: a última que o pediu. As outras param, sem gravar por cima. */
+const ME = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+const OWNER = `${KEY}.dono`;
+export function claimSave() { try { localStorage.setItem(OWNER, ME); } catch { /* sem armazenamento */ } }
+export function ownsSave(): boolean {
+  try { return (localStorage.getItem(OWNER) ?? ME) === ME; } catch { return true; }
 }
 
 export function storeSave(save: Save, now: number): boolean {
@@ -99,4 +108,46 @@ export function storeSave(save: Save, now: number): boolean {
   } catch {
     return false;
   }
+}
+
+// ---------- Cópias de segurança ----------
+
+export interface Copy { at: number; why: string; raw: string }
+const COPIES = `${KEY}.copias`;
+export const MAX_COPIES = 5;
+/** Intervalo mínimo entre as cópias automáticas. */
+const COPY_EVERY = 12 * 3600_000;
+export const DAILY = 'automática';
+
+export const reach = (c: Copy) => { const s = parseSave(c.raw); return s ? s.rebirths * 1e6 + s.bestStage : -1; };
+
+/** Junta uma cópia à lista, da mais nova para a mais velha. A que foi mais longe nunca é descartada. */
+export function addCopy(list: Copy[], copy: Copy): Copy[] {
+  const all = [copy, ...list.filter((c) => c.raw !== copy.raw)];
+  while (all.length > MAX_COPIES) {
+    const best = all.reduce((a, b) => (reach(b) > reach(a) ? b : a));
+    all.splice(all.findLastIndex((c) => c !== best), 1);
+  }
+  return all;
+}
+
+/** As cópias que ainda podem ser lidas. */
+export function readCopies(): Copy[] {
+  try {
+    const list: unknown = JSON.parse(localStorage.getItem(COPIES) ?? '[]');
+    const good = (Array.isArray(list) ? list : []).filter((c): c is Copy => isCount(c?.at, 0) && typeof c.why === 'string' && typeof c.raw === 'string');
+    // A versão anterior guardava uma única cópia, ao trocar de progresso.
+    const old = localStorage.getItem(`${KEY}.anterior`);
+    if (old && !good.some((c) => c.raw === old)) good.push({ at: parseSave(old)?.lastSeen ?? 0, why: 'antes de trocar o progresso', raw: old });
+    return good.filter((c) => parseSave(c.raw));
+  } catch {
+    return [];
+  }
+}
+
+/** Guarda uma cópia do progresso. A automática só entra se a última já tem algumas horas. */
+export function keepCopy(save: Save, why: string, now: number) {
+  const list = readCopies();
+  if (why === DAILY && list.some((c) => c.why === DAILY && now - c.at < COPY_EVERY)) return;
+  try { localStorage.setItem(COPIES, JSON.stringify(addCopy(list, { at: now, why, raw: JSON.stringify(save) }))); } catch { /* sem espaço: o progresso atual vale mais */ }
 }

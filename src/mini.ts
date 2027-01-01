@@ -2,6 +2,7 @@
 import { hasBetter } from './arsenal';
 import type { Sound } from './audio/sound';
 import { MAX_PARTY, STAGES_PER_ZONE } from './data';
+import { anyOrder, retryMinutes, setAllOrders } from './orders';
 import { freePoints, levelCost, levelParty, setPushing, zoneOf, type Game } from './engine';
 import { compact } from './format';
 import { SLOTS } from './gear';
@@ -27,6 +28,7 @@ export function startMini(game: Game, sound: Sound, changed: () => void): () => 
     if (!localStorage.getItem('gameproject1.mini')) { localStorage.setItem('gameproject1.mini', '1'); sound.setMix({ on: false }); }
   } catch { /* sem armazenamento */ }
 
+  $('s-auto').onclick = () => { setAllOrders(game, !anyOrder(game)); changed(); };
   $('s-level').onclick = () => { levelParty(game); changed(); };
   $('s-push').onclick = () => { setPushing(game, !game.save.pushing); changed(); };
   $('s-sound').onclick = () => { sound.setMix({ on: !sound.mix.on }); changed(); };
@@ -46,10 +48,14 @@ export function startMini(game: Game, sound: Sound, changed: () => void): () => 
     const { save } = game, { zone, step } = zoneOf(save.stage);
     put('s-place', `Fase ${save.stage}${step === STAGES_PER_ZONE ? ' · chefe' : ''}`, zone.name);
     put('s-gold', compact(save.gold), 'Cinzas');
+    const auto = anyOrder(game), wait = retryMinutes(game);
+    put('s-auto', `Auto${game.save.orders ? '' : '<i></i>'}`, auto ? 'O grupo sobe níveis e tenta de novo sozinho. Clique para desligar' : 'Deixar o grupo subir níveis e tentar de novo sozinho');
+    $('s-auto').setAttribute('aria-pressed', String(auto));
+    $('s-level').hidden = !!save.orders?.level;
     const cheapest = Math.min(...save.party.map((id) => save.levels[id]!));
     ($('s-level') as HTMLButtonElement).disabled = save.gold < levelCost(cheapest, 1);
     put('s-level', 'Subir níveis', 'Gasta as cinzas subindo o grupo por igual');
-    put('s-push', save.pushing ? 'Parar' : 'Avançar', save.pushing ? 'Parar nesta fase e juntar cinzas' : `Avançar à fase ${save.maxStage}`);
+    put('s-push', save.pushing ? 'Parar' : wait ? `Avançar (${wait} min)` : 'Avançar', save.pushing ? 'Parar nesta fase e juntar cinzas' : `Avançar à fase ${save.maxStage}${wait ? ' agora, sem esperar' : ''}`);
     $('s-push').classList.toggle('go', !save.pushing);
     put('s-sound', speaker(sound.mix.on), sound.mix.on ? 'Silenciar' : 'Ligar o som');
     // Só chama quando há decisão a tomar: talento, equipamento ou vaga no grupo.

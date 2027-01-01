@@ -1,14 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LOOKS } from '../src/art/looks';
 import { ASCENSION_LEVEL, BALANCE, ELITES, ENEMIES, HEROES, HERO_IDS, ZONES, type EnemyId, type HeroId, type Trigger } from '../src/data';
 import {
-  advance, allNodes, className, forge, buyLegacy, canRebirth, freePoints, heroStats, rebirth, chosenPath, createGame, deriveHero, learnTalent, resetTalents, talentBlock, equip, equipBest, goToStage, eliteChance, enemyPower, salvage, unequip, upgradeItem, isBossStage, levelCost, levelParty, levelUp, maxAffordable, newSave, setPushing, tick, toggleParty, zoneOf,
+  RETRY_SECONDS, TICK, changesSince, retryIn, snapshot, advance, allNodes, className, forge, buyLegacy, canRebirth, freePoints, heroStats, rebirth, chosenPath, createGame, deriveHero, learnTalent, resetTalents, talentBlock, equip, equipBest, goToStage, eliteChance, enemyPower, salvage, unequip, upgradeItem, isBossStage, levelCost, levelParty, levelUp, maxAffordable, newSave, setPushing, tick, toggleParty, zoneOf,
+  type Game, type Save,
 } from '../src/engine';
 import { BAG_SIZE, FORGE_COST, LEGENDARY, LEGENDS, SLOTS, canWear, parseItem, itemScore, makeItem, rollItem, salvageValue, upgradeCost, type Item } from '../src/gear';
 import { LEGACY, LEGACY_IDS, REBIRTH_STAGE, legacyCost, nextSoulStage, soulsFor, type LegacyId } from '../src/legacy';
 import { BONDS, BOSS_STORIES, CHAPTER_LEVELS, ENEMY_STORIES, HERO_STORIES, activeBonds, firstSeen } from '../src/lore';
 import { describeSkill, describeTrigger } from '../src/describe';
-import { decodeSave, encodeSave, parseSave } from '../src/save';
+import { DAILY, MAX_COPIES, addCopy, claimSave, decodeSave, encodeSave, keepCopy, loadSave, ownsSave, parseSave, readCopies, storeSave } from '../src/save';
 import { CLASS_SETS } from '../src/sets';
 
 function seeded(seed = 1) {
@@ -508,6 +509,128 @@ describe('evoluções e conjuntos de classe', () => {
     expect(new Set(ZONES.map((z) => z.scenery)).size).toBe(ZONES.length);
     for (const z of ZONES) for (const id of [...z.enemies, z.heavy, z.boss.sprite]) expect(LOOKS[id], id).toBeDefined();
     expect(enemyPower(41) / enemyPower(40)).toBeCloseTo(BALANCE.enemyGrowth.deep);
+  });
+});
+
+describe('ordens do grupo', () => {
+  const weak = (orders: Partial<Save['orders'] & object> | null, maxStage = 25) => createGame({
+    ...newSave(), stage: maxStage, maxStage, levels: { knight: 8 }, party: ['knight'], orders: orders && { level: false, retry: false, boss: false, ...orders },
+  }, seeded());
+  const untilFall = (game: Game) => { for (let i = 0; i < 5000 && game.save.pushing; i++) tick(game); };
+
+  it('sem ordens, a derrota recua uma fase e espera o jogador', () => {
+    const game = weak(null);
+    untilFall(game);
+    expect(game.save).toMatchObject({ stage: 24, pushing: false, fallen: true, gold: 0 });
+    expect(retryIn(game)).toBeNull();
+    for (let t = 0; t < RETRY_SECONDS * 2; t += TICK) { tick(game); expect(game.save.pushing).toBe(false); }
+  });
+
+  it('tenta de novo depois do descanso, sem cortar a luta em curso', () => {
+    const game = weak({ retry: true });
+    untilFall(game);
+    expect(retryIn(game)).toBeCloseTo(RETRY_SECONDS);
+    let waited = 0;
+    while (!game.save.pushing && waited < RETRY_SECONDS * 2) { const { phase } = game.battle; tick(game); waited += TICK; if (game.save.pushing) expect(['defeat', 'victory']).toContain(phase); }
+    expect(waited).toBeGreaterThanOrEqual(RETRY_SECONDS - 1);
+    expect(game.save).toMatchObject({ stage: 25, pushing: true, fallen: false });
+  });
+
+  it('quem mandou parar não é desobedecido', () => {
+    for (const stop of [(g: Game) => setPushing(g, false), (g: Game) => goToStage(g, 3)]) {
+      const game = weak({ retry: true }, 12);
+      untilFall(game);
+      stop(game);
+      expect(retryIn(game)).toBeNull();
+      advance(game, RETRY_SECONDS * 3);
+      expect(game.save).toMatchObject({ pushing: false, maxStage: 12 });
+    }
+  });
+
+  it('junta no último chefe vencido, e recua dele se não der conta', () => {
+    const game = weak({ boss: true }, 30);
+    untilFall(game);
+    expect(game.save.stage).toBe(20);
+    for (let i = 0; i < 5000 && game.save.stage === 20; i++) tick(game);
+    expect(game.save.stage).toBe(19);
+    const early = weak({ boss: true }, 7);
+    early.save.levels.knight = 1;
+    untilFall(early);
+    expect(early.save.maxStage).toBeLessThan(11);
+    expect(early.save.stage).toBe(early.save.maxStage - 1);
+  });
+
+  it('sobe níveis após a vitória, e o relato conta as cinzas gastas', () => {
+    const game = createGame({ ...newSave(), orders: { level: true, retry: false, boss: false } }, seeded());
+    const from = snapshot(game), result = advance(game, 600), seen = changesSince(game, from);
+    expect(game.save.levels.knight).toBeGreaterThan(5);
+    expect(seen.levels).toBeGreaterThan(10);
+    expect(result.gold).toBeGreaterThan(game.save.gold);
+    expect(seen.gold).toBe(result.gold);
+    expect(seen.joined).toContain('huntress');
+  });
+
+  it('com as ordens, um grupo esquecido vai muito além', () => {
+    const far = (on: boolean) => { const g = createGame({ ...newSave(), orders: { level: on, retry: on, boss: on } }, seeded(2)); advance(g, 8 * 3600); return g.save.maxStage; };
+    expect(far(true)).toBeGreaterThan(far(false) + 15);
+  });
+
+  it('ordens vão para o save; os antigos ficam sem decidir', () => {
+    const save = { ...newSave(), pushing: false, fallen: true, orders: { level: true, retry: false, boss: true } };
+    expect(parseSave(JSON.stringify(save))).toEqual(save);
+    const { orders, fallen, ...old } = save;
+    expect(orders && fallen && parseSave(JSON.stringify(old))).toMatchObject({ orders: null, fallen: false });
+    expect(parseSave(JSON.stringify({ ...save, orders: { level: 'sim', invadir: true } }))!.orders).toEqual({ level: false, retry: false, boss: false });
+  });
+});
+
+describe('proteção do progresso', () => {
+  const KEY = 'gameproject1.save', data = new Map<string, string>();
+  beforeEach(() => { data.clear(); vi.stubGlobal('localStorage', { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v); } }); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+  const at = (stage: number) => ({ ...newSave(), stage, maxStage: stage, bestStage: stage });
+
+  it('avisa quando o save não pode ser lido e não o apaga', () => {
+    expect(loadSave()).toEqual({ save: null, broken: false });
+    for (const bad of ['{"version":1,"gold":', '{"version":2}']) {
+      data.set(KEY, bad);
+      expect(loadSave()).toEqual({ save: null, broken: true });
+      expect(data.get(KEY)).toBe(bad);
+      expect(data.get(`${KEY}.corrompido`)).toBe(bad);
+    }
+    storeSave(at(5), 1);
+    expect(loadSave()).toMatchObject({ broken: false, save: { stage: 5 } });
+  });
+
+  it('só a última aba a pedir é dona do progresso', () => {
+    expect(ownsSave()).toBe(true);
+    claimSave();
+    expect(ownsSave()).toBe(true);
+    data.set(`${KEY}.dono`, 'outra');
+    expect(ownsSave()).toBe(false);
+    claimSave();
+    expect(ownsSave()).toBe(true);
+  });
+
+  it('guarda poucas cópias e nunca perde a que foi mais longe', () => {
+    let list: ReturnType<typeof readCopies> = [];
+    for (let i = 0; i < 12; i++) list = addCopy(list, { at: i, why: 'x', raw: JSON.stringify(at(i === 2 ? 70 : i + 1)) });
+    expect(list).toHaveLength(MAX_COPIES);
+    expect(list.map((c) => c.at)).toEqual([11, 10, 9, 8, 2]);
+  });
+
+  it('a cópia automática espera doze horas; as outras não', () => {
+    const h = 3600_000;
+    keepCopy(at(3), DAILY, h);
+    keepCopy(at(4), DAILY, 5 * h);
+    expect(readCopies()).toHaveLength(1);
+    keepCopy(at(5), 'antes de recomeçar', 6 * h);
+    keepCopy(at(6), DAILY, 14 * h);
+    expect(readCopies().map((c) => parseSave(c.raw)!.stage)).toEqual([6, 5, 3]);
+    data.set(`${KEY}.anterior`, JSON.stringify(at(44)));
+    expect(readCopies().at(-1)).toMatchObject({ why: 'antes de trocar o progresso' });
+    data.set(`${KEY}.copias`, 'lixo');
+    expect(readCopies()).toEqual([]);
   });
 });
 
