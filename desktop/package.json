@@ -1,0 +1,17 @@
+{
+  "name": "cinzas-de-vhar",
+  "productName": "Cinzas de Vhar",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Cinzas de Vhar em miniatura, acima da barra de tarefas",
+  "main": "main.cjs",
+  "scripts": {
+    "build": "cd .. && vite build --mode desktop --outDir desktop/app --emptyOutDir",
+    "start": "npm run build && electron .",
+    "pack": "npm run build && electron-packager . --out=out --overwrite --asar --icon=icon --ignore=^/out --prune=true"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.8.3"
+  }
+}

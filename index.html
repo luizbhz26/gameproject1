@@ -4,13 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cinzas de Vhar</title>
-<meta name="claude:search" content="Cinzas de Vhar, um RPG idle de fantasia sombria em pixel art. Um grupo de heróis luta sozinho e avança por quatro zonas góticas; o jogador sobe níveis, escolhe juramentos, monta árvores de talentos e equipa itens de cinco raridades que mudam o visual dos heróis. Cenários em paralaxe, no clima dos jogos do gênero soulslike.">
+<meta name="claude:search" content="Cinzas de Vhar, um RPG idle de fantasia sombria em pixel art. Um grupo de heróis luta sozinho e avança por oito zonas góticas; o jogador sobe níveis, escolhe juramentos, monta árvores de talentos e equipa itens de cinco raridades que mudam o visual dos heróis. Cenários em paralaxe, no clima dos jogos do gênero soulslike.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Alegreya+Sans:wght@400;500;700&display=swap">
 </head>
 <body>
 <header>
   <h1>Cinzas de Vhar</h1>
   <button id="open-codex" type="button">Códice</button>
+  <button id="to-mini" type="button" hidden>Miniatura</button>
   <p class="purse"><span>Cinzas</span> <b id="gold">0</b></p>
 </header>
 <main>
@@ -34,7 +35,13 @@
     <div id="heroes"></div>
   </section>
 </main>
-<footer><span id="saved">O progresso fica salvo neste navegador.</span> <button id="reset" type="button">Recomeçar do zero</button></footer>
+<div id="strip" hidden>
+  <span id="s-place"></span><b id="s-gold"></b>
+  <button id="s-level" type="button"></button><button id="s-push" type="button"></button>
+  <button id="s-sound" type="button" aria-label="Som"></button><button id="s-size" type="button" title="Mudar o tamanho">A</button>
+  <button id="s-open" type="button" title="Abrir o jogo completo"></button><button id="s-hide" type="button" title="Esconder (o grupo segue lutando)">–</button>
+</div>
+<footer><span id="saved">O progresso fica salvo neste navegador.</span> <button id="carry" type="button">Levar progresso</button> <button id="reset" type="button">Recomeçar do zero</button></footer>
 <dialog id="tree" aria-labelledby="tree-name"></dialog>
 <dialog id="gear" aria-labelledby="gear-name"></dialog>
 <dialog id="codex" aria-labelledby="codex-name"></dialog>

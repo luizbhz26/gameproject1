@@ -218,3 +218,23 @@ h4 { margin: 12px 0 2px; font: 700 16px var(--title); color: var(--ash); }
   #boss { left: 6%; right: 6%; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } #banner.show { animation-timing-function: steps(1, end); } }
+
+#note textarea { display: block; width: 100%; margin: 10px 0 6px; background: #0d0a0e; color: var(--ink); border: 1px solid var(--line); font: 13px/1.3 ui-monospace, Consolas, monospace; resize: vertical; overflow-wrap: anywhere; }
+#code-why { color: var(--ash); }
+
+/* Miniatura de desktop: a cena se dissolve no papel de parede */
+html:has(body.mini) { background: transparent; overflow: hidden; }
+.mini { background: transparent; user-select: none; cursor: default; }
+.mini > header, .mini > footer, .mini #party, .mini #place, .mini #push, .mini #open-sound { display: none; }
+.mini main { padding: 0; width: 100%; }
+.mini #stage { aspect-ratio: 480 / 156; background: none; border: 0; -webkit-app-region: drag; }
+.mini #stage canvas { position: absolute; left: 0; top: -44.87%; height: 166.67%; -webkit-mask: linear-gradient(transparent 27%, #000 42%), linear-gradient(90deg, transparent, #000 5%, #000 95%, transparent); -webkit-mask-composite: source-in; mask-composite: intersect; }
+.mini #banner { font-size: clamp(18px, 5vw, 38px); }
+.mini #boss { left: 24%; right: 24%; bottom: 3%; }
+.mini #boss b { display: none; }
+#strip { height: 30px; display: flex; align-items: center; gap: 4px; padding: 0 4px 0 10px; background: #0d0a0eee; border: 1px solid var(--line); font-size: 13px; white-space: nowrap; overflow: hidden; -webkit-app-region: drag; }
+#strip b { color: var(--ash); font-variant-numeric: tabular-nums; margin: 0 auto 0 8px; }
+#strip button { min-height: 22px; height: 22px; padding: 0 8px; font-size: 13px; line-height: 1; -webkit-app-region: no-drag; }
+#s-sound, #s-size, #s-hide { width: 24px; padding: 0 !important; display: grid; place-items: center; flex: none; }
+#s-sound svg { width: 14px; height: 14px; }
+#s-open i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #e8b04a; margin-left: 5px; vertical-align: 1px; }

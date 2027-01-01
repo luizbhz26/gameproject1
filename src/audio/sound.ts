@@ -52,7 +52,14 @@ export class Sound {
     // O navegador só deixa tocar depois de um gesto; e o celular pode calar tudo ao voltar.
     const wake = () => this.wake();
     for (const type of ['pointerup', 'keydown']) addEventListener(type, wake, { capture: true, passive: true });
-    document.addEventListener('visibilitychange', () => { if (this.ctx) void (document.hidden ? this.ctx.suspend() : this.mix.on && this.ctx.resume()); });
+    document.addEventListener('visibilitychange', () => this.rest(document.hidden));
+  }
+
+  private resting = false;
+  /** Cala tudo enquanto ninguém vê o jogo. */
+  rest(on: boolean) {
+    this.resting = on;
+    if (this.ctx) void (on ? this.ctx.suspend() : this.mix.on && this.ctx.resume());
   }
 
   setMix(change: Partial<Mix>): void {
@@ -73,7 +80,7 @@ export class Sound {
   }
 
   private wake(): void {
-    if (!this.mix.on || document.hidden) return;
+    if (!this.mix.on || document.hidden || this.resting) return;
     if (this.ctx) { if (this.ctx.state !== 'running') void this.ctx.resume(); return; }
     if (this.broken || typeof AudioContext === 'undefined') return;
     // Sem som o jogo segue; uma falha aqui nunca pode parar a luta.

@@ -13,6 +13,18 @@ npm run build    # versão final em dist/
 
 Com `npm run dev` ligado, `/dev/arte.html` mostra todos os personagens, `/dev/arte.html?cenas&ciclo=2` os cenários, `/dev/efeitos.html` os efeitos, `/dev/som.html` toca cada som, `/dev/zoom.html` amplia personagens e `/dev/custo.html` mede quanto cada um custa e `/dev/zoom.html?ids=knight,bossKing` as poses ampliadas (com `&itens`, um herói em cada raridade).
 
+## Miniatura de desktop
+
+`desktop/` é um app Electron com o mesmo jogo: uma faixa transparente, sempre visível acima da barra de tarefas, e o jogo completo numa janela comum. Só uma das duas existe por vez, para nunca haver dois jogos gravando o mesmo progresso.
+
+```sh
+npm install && cd desktop && npm install
+npm start                                     # compila e abre
+npm run pack -- --platform=win32 --arch=x64   # pacote em desktop/out/
+```
+
+O progresso do app é separado do navegador; "Levar progresso", no rodapé do jogo completo, copia de um para o outro. A faixa também abre no navegador, sem os recursos de janela, em `/?mini`.
+
 ## Renascimento
 
 Depois de derrotar Azgaroth (fase 40), o grupo pode renascer: fase, níveis, cinzas e talentos voltam ao começo em troca de almas, gastas em melhorias permanentes (`src/legacy.ts`, janela em `src/shrine.ts`). Heróis, itens, fragmentos e memórias ficam, e os talentos antigos são reaprendidos sozinhos.
@@ -27,6 +39,7 @@ Depois de derrotar Azgaroth (fase 40), o grupo pode renascer: fase, níveis, cin
 | `src/gear.ts` | Itens: raridades, atributos, lendários, chances de queda e aprimoramento. |
 | `src/sets.ts` | Conjuntos de classe: três por herói, com bônus de duas e três peças. |
 | `src/describe.ts` | Gera os textos das habilidades a partir dos dados. |
+| `src/mini.ts` | Faixa de desktop: poucos botões e a ponte com o app. |
 | `src/save.ts` | Leitura e validação do save. |
 | `src/art/` | Pixel art gerada por código: rasterizador (`pix`), volumes e luz (`body`), personagens (`figures`, `looks`, `rig`, `heads`, `arms`, `wear`), golpes, gestos e quedas (`moves`), aparência dos equipamentos (`dress`), ícones (`icons`) e cenários (`scenery`, `depths`, `pieces`, `backdrops`). |
 | `src/view/` | Palco em PixiJS: paralaxe e animação (`stage`), entrada dos chefes (`entrances`), vida do cenário (`ambience`), efeitos de combate (`effects`, `ink`), névoa e chuva (`shaders`), luz e acabamento (`light`), letras (`letters`). Em `src/art`, `body` traz os materiais e texturas, `variants` sorteia a aparência de cada inimigo comum. |

@@ -835,3 +835,14 @@ export function setPushing(game: Game, pushing: boolean): void {
     startBattle(game);
   }
 }
+
+/** Sobe sempre quem está mais atrás no grupo. Devolve quantos níveis comprou. */
+export function levelParty(game: Game, max = 1000): number {
+  let bought = 0;
+  while (bought < max) {
+    const id = game.save.party.reduce((a, b) => (game.save.levels[b]! < game.save.levels[a]! ? b : a));
+    if (!levelUp(game, id, 1)) break;
+    bought++;
+  }
+  return bought;
+}

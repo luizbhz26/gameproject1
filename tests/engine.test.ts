@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { LOOKS } from '../src/art/looks';
 import { ASCENSION_LEVEL, BALANCE, ELITES, ENEMIES, HEROES, HERO_IDS, ZONES, type EnemyId, type HeroId, type Trigger } from '../src/data';
 import {
-  advance, allNodes, className, forge, buyLegacy, canRebirth, freePoints, heroStats, rebirth, chosenPath, createGame, deriveHero, learnTalent, resetTalents, talentBlock, equip, equipBest, goToStage, eliteChance, enemyPower, salvage, unequip, upgradeItem, isBossStage, levelCost, levelUp, maxAffordable, newSave, setPushing, tick, toggleParty, zoneOf,
+  advance, allNodes, className, forge, buyLegacy, canRebirth, freePoints, heroStats, rebirth, chosenPath, createGame, deriveHero, learnTalent, resetTalents, talentBlock, equip, equipBest, goToStage, eliteChance, enemyPower, salvage, unequip, upgradeItem, isBossStage, levelCost, levelParty, levelUp, maxAffordable, newSave, setPushing, tick, toggleParty, zoneOf,
 } from '../src/engine';
 import { BAG_SIZE, FORGE_COST, LEGENDARY, LEGENDS, SLOTS, canWear, parseItem, itemScore, makeItem, rollItem, salvageValue, upgradeCost, type Item } from '../src/gear';
 import { LEGACY, LEGACY_IDS, REBIRTH_STAGE, legacyCost, nextSoulStage, soulsFor, type LegacyId } from '../src/legacy';
 import { BONDS, BOSS_STORIES, CHAPTER_LEVELS, ENEMY_STORIES, HERO_STORIES, activeBonds, firstSeen } from '../src/lore';
 import { describeSkill, describeTrigger } from '../src/describe';
-import { parseSave } from '../src/save';
+import { decodeSave, encodeSave, parseSave } from '../src/save';
 import { CLASS_SETS } from '../src/sets';
 
 function seeded(seed = 1) {
@@ -508,6 +508,29 @@ describe('evoluções e conjuntos de classe', () => {
     expect(new Set(ZONES.map((z) => z.scenery)).size).toBe(ZONES.length);
     for (const z of ZONES) for (const id of [...z.enemies, z.heavy, z.boss.sprite]) expect(LOOKS[id], id).toBeDefined();
     expect(enemyPower(41) / enemyPower(40)).toBeCloseTo(BALANCE.enemyGrowth.deep);
+  });
+});
+
+describe('miniatura de desktop', () => {
+  it('o código de progresso vai e volta igual, e recusa lixo', () => {
+    const game = createGame({ ...newSave(), levels: { knight: 30, priestess: 12 }, party: ['knight', 'priestess'], maxStage: 30, shards: 200 }, seeded());
+    forge(game, 'knight', 0, 'relic');
+    const code = encodeSave(game.save);
+    expect(decodeSave(code)).toEqual(parseSave(JSON.stringify(game.save)));
+    expect(decodeSave(`  ${code.slice(0, 40)}\n${code.slice(40)} `)).toEqual(decodeSave(code));
+    for (const bad of ['', 'abc', '%%%', code.slice(0, -30), btoa('{"version":2}')]) expect(decodeSave(bad)).toBeNull();
+  });
+
+  it('subir níveis nivela o grupo e para quando as cinzas acabam', () => {
+    const game = createGame({ ...newSave(), levels: { knight: 9, priestess: 1, huntress: 5 }, party: ['knight', 'priestess'], gold: 5000 }, seeded());
+    const sum = () => game.save.party.reduce((n, id) => n + game.save.levels[id]!, 0), before = sum();
+    const bought = levelParty(game), { levels, gold, party } = game.save, high = party.map((id) => levels[id]!);
+    expect(bought).toBeGreaterThan(20);
+    expect(sum() - before).toBe(bought);
+    expect(Math.max(...high) - Math.min(...high)).toBeLessThanOrEqual(1);
+    expect(levels.huntress).toBe(5);
+    expect(gold).toBeGreaterThanOrEqual(0);
+    expect(gold).toBeLessThan(levelCost(Math.min(...high), 1));
   });
 });
 

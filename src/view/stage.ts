@@ -603,7 +603,7 @@ export class Stage {
     this.texts.addChild(t);
     const k = SCALE * this.zoom, w = t.width / k + 3, h = (real * 0.92) / k, edge = this.type > 1 ? 46 : 26;
     x = Math.max(edge + w / 2, Math.min(VIEW_W - edge - w / 2, x));
-    const now: Floating = { text: t, key, amount, x, y: Math.max(14, y), vy: -rise, life, max: life, age: 0, w, h, push: 0 };
+    const now: Floating = { text: t, key, amount, x, y: Math.max(this.top + 14, y), vy: -rise, life, max: life, age: 0, w, h, push: 0 };
     this.floats.push(now);
   }
 
@@ -629,7 +629,7 @@ export class Stage {
       if (f.life <= 0) { f.text.removeFromParent(); this.spare.push(f.text); return false; }
       const up = Math.min(f.push, dt * 260);
       f.push -= up;
-      f.y = Math.max(9, f.y + f.vy * dt - up);
+      f.y = Math.max(this.top + 9, f.y + f.vy * dt - up);
       f.vy *= Math.max(0, 1 - dt * 3);
       const [sx, sy] = this.toScreen(f.x, f.y), edge = f.text.width / 2 + (this.type > 1 ? 76 : 10);
       f.text.position.set(Math.round(Math.max(edge, Math.min(VIEW_W * SCALE - edge, sx))), Math.round(sy));
@@ -1030,6 +1030,11 @@ export class Stage {
   private pinned = false;
   private slowFrames = 0;
   /** `auto` deixa a cena se aliviar sozinha quando o aparelho não acompanha. */
+  /** Faixa de desktop: só um pedaço da cena aparece, e meia taxa de quadros basta. */
+  private top = 0;
+  setMini() { this.top = 70; this.app.ticker.maxFPS = 30; }
+  rest(on: boolean) { if (on) this.app.ticker.stop(); else this.app.ticker.start(); }
+
   setQuality(choice: 'auto' | 'high' | 'light') {
     this.pinned = choice !== 'auto';
     this.slowFrames = 0;
@@ -1046,7 +1051,7 @@ export class Stage {
   private measure(real: number) {
     if (this.pinned || !this.quality || document.hidden) return;
     // Uns quatro segundos abaixo de 27 quadros: melhor fluido do que enfeitado.
-    this.slowFrames = Math.max(0, this.slowFrames + (real > 0.037 ? real : -real * 2));
+    this.slowFrames = Math.max(0, this.slowFrames + (real > (this.top ? 0.055 : 0.037) ? real : -real * 2));
     if (this.slowFrames > 4) this.applyQuality(0);
   }
 

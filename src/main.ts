@@ -18,7 +18,8 @@ import { compact, duration } from './format';
 import { LEGENDARY, RARITIES, SLOTS, SLOT_NAMES, itemName } from './gear';
 import { REBIRTH_STAGE, soulsFor } from './legacy';
 import { activeBonds } from './lore';
-import { loadSave, storeSave } from './save';
+import { backupSave, decodeSave, encodeSave, loadSave, storeSave } from './save';
+import { MINI, desktop, startMini } from './mini';
 import { openShrine, shrineCall, souls } from './shrine';
 import { openTree } from './tree';
 import { Stage } from './view/stage';
@@ -128,6 +129,8 @@ function refreshPortrait(card: Card, id: HeroId) {
 
 function setText(el: HTMLElement, text: string) { if (el.textContent !== text) el.textContent = text; }
 
+let drawMini: (() => void) | undefined;
+
 function refresh() {
   const { save } = game;
   setText($('gold'), compact(save.gold));
@@ -174,6 +177,7 @@ function refresh() {
     card.party.disabled = inParty ? save.party.length === 1 : save.party.length >= MAX_PARTY;
   }
 
+  drawMini?.();
   const { zone, cycle, step } = zoneOf(save.stage);
   setText($('zone'), zone.name + (cycle > 1 ? ` · ciclo ${cycle}` : ''));
   setText($('step'), `Fase ${save.stage} · ${step === STAGES_PER_ZONE ? 'chefe' : `${step} de ${STAGES_PER_ZONE}`}`);
@@ -193,6 +197,8 @@ function refresh() {
 
 let last = Date.now();
 let pendingTime = 0;
+/** Janela escondida na bandeja: a luta segue, imagem e som param. */
+let resting = false;
 let shownBattle: Battle | null = null;
 let shownPhase: Battle['phase'] | null = null;
 let shownZone = '';
@@ -257,7 +263,7 @@ function step() {
     events.push(...game.events);
     game.events.length = 0;
   }
-  if (!document.hidden) {
+  if (!document.hidden && !resting) {
     stage?.handle(events);
     announce(events);
     setMood();
@@ -269,6 +275,8 @@ function catchUp(seconds: number) {
   const result = advance(game, seconds);
   refresh();
   if (seconds < 60) return;
+  // Na faixa não cabe uma janela: o resumo passa como aviso.
+  if (MINI) { banner('O grupo não parou', `${compact(result.gold)} cinzas em ${duration(result.seconds)}`); return; }
   const capped = seconds > result.seconds + 60 ? ` (o limite é ${duration(result.seconds)})` : '';
   note('Enquanto você descansava', `O grupo lutou por ${duration(result.seconds)}${capped} e juntou <b>${compact(result.gold)} cinzas</b>${result.stages ? `, avançando ${result.stages} ${result.stages === 1 ? 'fase' : 'fases'}` : ''}.${result.items ? ` Encontrou ${result.items} ${result.items === 1 ? 'item' : 'itens'}${result.shards ? ` e guardou ${compact(result.shards)} fragmentos dos que não couberam` : ''}.` : ''}`, [['Seguir viagem', () => {}]]);
 }
@@ -334,6 +342,46 @@ $('reset').onclick = () => note('Recomeçar do zero?', 'Todos os níveis, talent
   }],
 ]);
 
+$('carry').onclick = () => {
+  save();
+  note('Levar progresso', 'Copie este código e cole no outro lugar onde você joga, no navegador ou no computador. Para trazer de lá, cole o código de lá aqui.<textarea id="code" rows="4" spellcheck="false" aria-label="Código do progresso"></textarea><span id="code-why" role="status"></span>', [['Fechar', null]]);
+  const box = $<HTMLTextAreaElement>('code'), row = $('note').querySelector('.row')!, own = encodeSave(game.save);
+  box.value = own;
+  const add = (label: string, run: () => void) => { const b = document.createElement('button'); b.textContent = label; b.onclick = run; row.append(b); return b; };
+  add('Copiar', () => {
+    box.value = own;
+    box.select();
+    const done = () => setText($('code-why'), 'Copiado.'), fail = () => document.execCommand('copy') ? done() : setText($('code-why'), 'Não consegui copiar sozinho. O código está selecionado: use Ctrl+C.');
+    if (navigator.clipboard) navigator.clipboard.writeText(own).then(done, fail); else fail();
+  });
+  const use = add('Usar o código colado', () => {
+    const next = decodeSave(box.value);
+    if (!next || box.value.trim() === own) { setText($('code-why'), next ? 'Este já é o seu progresso atual.' : 'Este código não é válido. Copie ele inteiro.'); return; }
+    if (use.dataset.sure !== box.value) {
+      use.dataset.sure = box.value;
+      use.textContent = 'Confirmar troca';
+      setText($('code-why'), `O código está na fase ${next.maxStage}. O progresso daqui, na fase ${game.save.maxStage}, será substituído.`);
+      return;
+    }
+    backupSave();
+    const fresh = createGame(next);
+    Object.assign(game, { save: fresh.save, battle: fresh.battle, events: [] });
+    shownZone = '';
+    bellRung = next.maxStage >= REBIRTH_STAGE;
+    $<HTMLDialogElement>('note').close();
+    save();
+    refresh();
+  });
+};
+
+if (desktop) {
+  setText($('saved'), 'O progresso fica salvo neste computador.');
+  $('to-mini').hidden = false;
+  $('to-mini').onclick = () => { save(); desktop!.mode('mini'); };
+  desktop.onRest((on) => { resting = on; stage?.rest(on); sound.rest(on); if (on) save(); });
+}
+if (MINI) drawMini = startMini(game, sound, () => { save(); refresh(); });
+
 const away = game.save.lastSeen ? (Date.now() - game.save.lastSeen) / 1000 : 0;
 if (away > 5) catchUp(away);
 refresh();
@@ -343,7 +391,8 @@ setInterval(save, 10_000);
 addEventListener('pagehide', save);
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 
-Stage.create($('stage'), game).then((s) => { stage = s; s.onCue = sound.play; s.setQuality(readQuality()); }, (error) => {
+const fonts = import.meta.env.MODE === 'desktop' ? import('./fonts') : Promise.resolve();
+fonts.then(() => Stage.create($('stage'), game)).then((s) => { stage = s; if (MINI) s.setMini(); s.rest(resting); s.onCue = sound.play; s.setQuality(readQuality()); }, (error) => {
   console.error(error);
   banner('Sem imagem', 'Este navegador não oferece WebGL. O grupo segue lutando mesmo assim.');
 });

@@ -5,6 +5,16 @@ import { BAG_SIZE, LEGENDARY, SLOTS, canWear, parseItem, type Item } from './gea
 
 const KEY = 'gameproject1.save';
 
+/** O save como texto sem aspas nem espaços, fácil de copiar inteiro. */
+export const encodeSave = (save: Save) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(save))));
+export function decodeSave(code: string): Save | null {
+  try { return parseSave(new TextDecoder().decode(Uint8Array.from(atob(code.replace(/\s+/g, '')), (c) => c.charCodeAt(0)))); } catch { return null; }
+}
+/** Guarda o save atual antes de trocá-lo por outro. */
+export function backupSave() {
+  try { localStorage.setItem(`${KEY}.anterior`, localStorage.getItem(KEY) ?? ''); } catch { /* sem armazenamento */ }
+}
+
 const isCount = (v: unknown, min: number): v is number => typeof v === 'number' && Number.isFinite(v) && v >= min;
 
 /** Lê um save em JSON. Retorna null se estiver corrompido ou for de versão desconhecida. */
