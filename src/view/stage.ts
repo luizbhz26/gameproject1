@@ -838,7 +838,8 @@ export class Stage {
       const crowd = this.floats.filter((f) => f.key.startsWith('proc')).length;
       if (crowd >= 3 || (last && this.time - last.at < (last.name === skill.name ? 6 : 1.6))) return;
       this.announced.set(e.uid, { name: skill.name, at: this.time });
-      this.say(skill.name, caster.x, this.above(caster), pal[2] === FX.dark[2] ? pal[1] : pal[2], 18, { key: `proc${e.uid}`, rise: 8, life: 0.9 });
+      // Na tela estreita só cabem as habilidades e os números.
+      if (this.type === 1) this.say(skill.name, caster.x, this.above(caster), pal[2] === FX.dark[2] ? pal[1] : pal[2], 18, { key: `proc${e.uid}`, rise: 8, life: 0.9 });
       return;
     }
     this.say(skill.name, caster.x, caster.unit.boss ? caster.y - caster.height - 10 : this.above(caster) - 7, pal[1], ultimate ? 34 : caster.unit.boss ? 32 : 24, { key: `skill${e.uid}`, rise: 7, life: ultimate ? 1.6 : 1.15 });

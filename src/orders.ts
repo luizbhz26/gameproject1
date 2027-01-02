@@ -18,9 +18,10 @@ export function retryMinutes(game: Game): number | null {
 }
 
 /** Monta os três botões e devolve a função que os mantém em dia. */
-export function startOrders(game: Game, changed: () => void): () => void {
+export function startOrders(game: Game, changed: () => void, explain: (html: string) => void): () => void {
   const el = document.getElementById('orders')!;
-  el.innerHTML = `<b>Ordens do grupo</b>${ORDER_IDS.map((id) => `<button type="button" id="o-${id}"><span>${TEXT[id][0]}</span><small>${TEXT[id][1]}</small></button>`).join('')}`;
+  el.innerHTML = `<b>Ordens do grupo</b><button type="button" id="orders-help" aria-label="O que cada ordem faz">?</button>${ORDER_IDS.map((id) => `<button type="button" id="o-${id}"><span>${TEXT[id][0]}</span><small>${TEXT[id][1]}</small></button>`).join('')}`;
+  document.getElementById('orders-help')!.onclick = () => explain(ORDER_IDS.map((id) => `<b>${TEXT[id][0]}</b>: ${TEXT[id][1]}.`).join('<br>'));
   const buttons = ORDER_IDS.map((id) => document.getElementById(`o-${id}`)!);
   buttons.forEach((b, i) => {
     b.onclick = () => {

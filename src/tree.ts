@@ -1,5 +1,5 @@
 // Janela de talentos de um herói.
-import { ASCENSION_LEVEL, HEROES, MOD_LABELS, OATH_LEVEL, type HeroId, type Mods, type Path, type TalentNode } from './data';
+import { ASCENSION_LEVEL, HEROES, HERO_IDS, MOD_LABELS, OATH_LEVEL, type HeroId, type Mods, type Path, type TalentNode } from './data';
 import { describeMods, describeSkill, describeTrigger } from './describe';
 import { allNodes, ascended, chosenPath, className, heroStats, freePoints, learnTalent, resetTalents, spentPoints, talentBlock, type Game } from './engine';
 import { compact } from './format';
@@ -12,18 +12,21 @@ const kind = (node: TalentNode) => (node.fork ? 'Dogma: escolha só um' : node.s
 function detail(game: Game, id: HeroId, node: TalentNode): string {
   const rank = game.save.talents[id]?.[node.id] ?? 0;
   const block = talentBlock(game.save, id, node.id);
+  // Quantos pontos cabem de uma vez neste talento.
+  const fill = Math.min(node.ranks - rank, freePoints(game.save, id));
   const parts: string[] = [];
   if (node.skill) parts.push(`${describeSkill(node.skill)} Recarga: ${node.skill.cooldown.toLocaleString('pt-BR')}s.`);
   if (node.trigger) parts.push(describeTrigger(node.trigger));
   if (node.mods && Object.keys(node.mods).length) parts.push(rank && node.ranks > 1 ? `Agora: ${describeMods(node.mods, rank)}.${rank < node.ranks ? ` Próximo: ${describeMods(node.mods, rank + 1)}.` : ''}` : `Passivo: ${describeMods(node.mods)}.`);
   return `<div><h3>${node.name}</h3><p class="kind">${kind(node)}</p><p>${parts.join('<br>')}</p>${block ? `<p class="why">${block}</p>` : ''}</div>
-    <button type="button" class="go" id="learn" ${block ? 'disabled' : ''}>Aprender</button>`;
+    <div class="acts"><button type="button" class="go" id="learn" ${block ? 'disabled' : ''}>Aprender</button>${!block && fill > 1 ? `<button type="button" id="learn-all">Pôr ${fill} pontos</button>` : ''}</div>`;
 }
 
 export function openTree(game: Game, id: HeroId, changed: () => void) {
   const box = document.getElementById('tree') as HTMLDialogElement;
-  const def = HEROES[id];
-  let selected = allNodes(id).find((n) => !talentBlock(game.save, id, n.id)) ?? def.trunk[0];
+  let def = HEROES[id];
+  const suggest = () => allNodes(id).find((n) => !talentBlock(game.save, id, n.id)) ?? def.trunk[0];
+  let selected = suggest();
 
   const branch = (title: string, lore: string, nodes: TalentNode[], state = '', more = '') => `<section class="branch ${state}"><h3>${title}</h3><p class="lore">${lore}</p><div class="chain">${buttons(nodes)}</div>${more}</section>`;
   const buttons = (nodes: TalentNode[]) => nodes.map((n) => {
@@ -39,10 +42,11 @@ export function openTree(game: Game, id: HeroId, changed: () => void) {
     const stats = heroStats(save, id);
     const extra = (Object.keys(MOD_LABELS) as (keyof Mods)[]).filter((k) => stats.mods[k] > 0 && k !== 'hp' && k !== 'atk').map((k) => describeMods({ [k]: stats.mods[k] }));
     const scroll = box.scrollTop;
-    box.innerHTML = `<div class="tree-head"><div><h2 id="tree-name">${def.name}, ${className(id, talents)}</h2><p class="lore">${(ascended(sworn, talents) ? sworn!.rise : sworn ?? def).lore}</p></div>
-        <button type="button" id="tree-close">Fechar</button></div>
+    box.innerHTML = `<div class="tree-head"><h2 id="tree-name">${def.name}<small>${className(id, talents)}</small></h2>
+        <p class="purse"><b>${points}</b> ${points === 1 ? 'ponto' : 'pontos'}</p><button type="button" id="tree-close">Fechar</button></div>
+      <div class="tabs" role="group" aria-label="Herói">${HERO_IDS.filter((h) => save.levels[h] !== undefined).map((h) => `<button type="button" id="w-${h}" data-h="${h}" aria-pressed="${h === id}">${HEROES[h].name}${freePoints(save, h) > 0 ? `<span class="points" title="Pontos livres">${freePoints(save, h)}</span>` : ''}</button>`).join('')}</div>
+      <p class="lore attrs">${(ascended(sworn, talents) ? sworn!.rise : sworn ?? def).lore}</p>
       <p class="attrs">Vida ${compact(stats.hp)} · Ataque ${compact(stats.atk)} · ${extra.join(' · ')}</p>
-      <p class="attrs"><b>${points} ${points === 1 ? 'ponto livre' : 'pontos livres'}.</b> Cada 2 níveis rendem 1 ponto.</p>
       <div class="branches">${branch(def.className, `${def.trait.name}. ${describeTrigger(def.trait)}`, def.trunk, 'trunk')}${def.paths.map((p) =>
         branch(p.className, sworn === p ? PATH_STORIES[id][p.id] : sworn ? `Caminho fechado: jurou ser ${sworn.className}.` : `${PATH_STORIES[id][p.id]} Juramento no nível ${OATH_LEVEL}.`, p.nodes, sworn ? (sworn === p ? 'sworn' : 'shut') : '', crown(p, talents))).join('')}</div>
       <div class="detail" aria-live="polite">${detail(game, id, selected)}</div>
@@ -55,6 +59,10 @@ export function openTree(game: Game, id: HeroId, changed: () => void) {
     }
     document.getElementById('tree-close')!.onclick = () => box.close();
     document.getElementById('learn')!.onclick = () => { if (learnTalent(game, id, selected.id)) { changed(); render('learn'); } };
+    const all = document.getElementById('learn-all');
+    if (all) all.onclick = () => { while (learnTalent(game, id, selected.id)); changed(); render('learn'); };
+    for (const b of box.querySelectorAll<HTMLButtonElement>('[data-h]')) b.onclick = () => { id = b.dataset.h as HeroId; def = HEROES[id]; selected = suggest(); render(b.id); box.scrollTop = 0; };
+    box.querySelector('.tabs [aria-pressed=true]')!.scrollIntoView({ block: 'nearest', inline: 'center' });
     document.getElementById('respec')!.onclick = () => { resetTalents(game, id); changed(); render(); };
     if (focus) {
       const el = document.getElementById(focus) as HTMLButtonElement;

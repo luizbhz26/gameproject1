@@ -21,7 +21,7 @@ const affordable = (save: Game['save'], id: LegacyId) => (save.legacy[id] ?? 0) 
 export function openShrine(game: Game, onChange: () => void, onRebirth: () => void) {
   const box = document.getElementById('shrine') as HTMLDialogElement;
   box.innerHTML = `<canvas class="pyre" aria-hidden="true"></canvas>
-    <div class="tree-head"><div><h2 id="shrine-name">Legado</h2><p class="lore">Azgaroth cai, o sino toca, e Vhar acorda no primeiro dia. Só o fogo lembra que não é a primeira vez.</p></div><button type="button" id="shrine-close">Fechar</button></div>
+    <div class="tree-head"><h2 id="shrine-name">Legado</h2><button type="button" id="shrine-close">Fechar</button></div><p class="lore">Azgaroth cai, o sino toca, e Vhar acorda no primeiro dia. Só o fogo lembra que não é a primeira vez.</p>
     <div id="shrine-body"></div>`;
   document.getElementById('shrine-close')!.onclick = () => box.close();
 

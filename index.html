@@ -13,12 +13,12 @@
   <button id="open-journal" type="button">Diário</button>
   <button id="open-codex" type="button">Códice</button>
   <button id="to-mini" type="button" hidden>Miniatura</button>
-  <p class="purse"><span>Cinzas</span> <b id="gold">0</b></p>
+  <p class="purse" id="purse"><span>Cinzas</span> <b id="gold">0</b><small id="rate" title="O que o grupo tem rendido"></small></p>
 </header>
 <main>
   <div id="field">
   <section id="stage" aria-label="Combate">
-    <div id="place"><b id="zone"></b><button id="step" type="button" title="Voltar a uma fase"></button></div>
+    <div id="place"><b id="zone"></b><i id="path" aria-hidden="true"></i><button id="step" type="button" title="Voltar a uma fase"></button></div>
     <button id="push" type="button"></button>
     <button id="open-sound" type="button" aria-label="Som e imagem"></button>
     <div id="boss" hidden><b id="boss-name"></b><div class="bar"><i id="boss-lag"></i><i id="boss-hp"></i></div></div>
@@ -30,6 +30,7 @@
     <button id="open-shrine" type="button" hidden></button>
     <div id="orders" role="group" aria-label="Ordens do grupo"></div>
   </div>
+  <p id="bonds"></p>
   </div>
   <section id="party" aria-labelledby="party-title">
     <div class="bar-title">
@@ -38,8 +39,10 @@
         <button type="button" data-n="1">×1</button><button type="button" data-n="10">×10</button><button type="button" data-n="0">Máx.</button>
       </div>
     </div>
-    <p id="bonds"></p>
+    <div id="quick"><button type="button" id="level-all" class="go"><span>Subir o grupo</span><small id="quote"></small></button><button type="button" id="gear-all" hidden><span>Equipar os melhores</span><small aria-hidden="true">▲</small></button></div>
     <div id="heroes"></div>
+    <h3 id="reserve-title" hidden>Reserva</h3>
+    <div id="reserve"></div>
   </section>
 </main>
 <div id="strip" hidden>

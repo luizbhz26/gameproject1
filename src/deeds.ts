@@ -19,12 +19,12 @@ export type Feats = Partial<Record<FeatId, number>>;
 
 export interface Feat { name: string; lore: string; unit: string; marks: number[]; value: (s: Ledger) => number }
 export const FEATS: Record<FeatId, Feat> = {
-  depth: { name: 'Mais Fundo', lore: 'O chão sempre teve outro chão.', unit: 'fase alcançada', marks: [10, 20, 40, 60, 80, 100, 130, 160], value: (s) => s.bestStage },
+  depth: { name: 'Mais Fundo', lore: 'O chão sempre teve outro chão.', unit: 'fases alcançadas', marks: [10, 20, 40, 60, 80, 100, 130, 160], value: (s) => s.bestStage },
   kills: { name: 'Coveiro', lore: 'Alguém precisa contar.', unit: 'inimigos abatidos', marks: [100, 1_000, 5_000, 25_000, 100_000, 500_000], value: (s) => s.tally.kills },
   bosses: { name: 'Regicida', lore: 'Coroas pesam mais na mão de quem as tira.', unit: 'chefes derrotados', marks: [1, 10, 50, 250, 1_000, 5_000], value: (s) => s.tally.bosses },
   elites: { name: 'Caçador de Dons', lore: 'O dom não os salvou.', unit: 'elites abatidos', marks: [5, 50, 250, 1_000, 5_000], value: (s) => s.tally.elites },
   ultimates: { name: 'Última Palavra', lore: 'Guardar a força também é usá-la.', unit: 'supremas lançadas', marks: [10, 100, 1_000, 10_000, 50_000], value: (s) => s.tally.ultimates },
-  mastery: { name: 'Mão Calejada', lore: 'O braço lembra antes da cabeça.', unit: 'nível do herói mais forte', marks: [10, 25, 45, 70, 100, 140], value: (s) => Math.max(...HERO_IDS.map((id) => Math.max(s.levels[id] ?? 0, s.memories[id] ?? 0))) },
+  mastery: { name: 'Mão Calejada', lore: 'O braço lembra antes da cabeça.', unit: 'níveis no herói mais forte', marks: [10, 25, 45, 70, 100, 140], value: (s) => Math.max(...HERO_IDS.map((id) => Math.max(s.levels[id] ?? 0, s.memories[id] ?? 0))) },
   company: { name: 'Companhia Completa', lore: 'Seis sombras, uma fogueira.', unit: 'heróis encontrados', marks: [4, 5, 6], value: (s) => HERO_IDS.filter((id) => s.levels[id] !== undefined).length },
   rebirths: { name: 'Outra Vez', lore: 'Vhar acorda no primeiro dia.', unit: 'renascimentos', marks: [1, 3, 6, 10, 20, 40], value: (s) => s.rebirths },
   falls: { name: 'Cair Também Ensina', lore: 'As cinzas já sabem o caminho.', unit: 'quedas do grupo', marks: [1, 20, 100, 500], value: (s) => s.tally.falls },

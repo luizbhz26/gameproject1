@@ -9,6 +9,13 @@ export function compact(value: number): string {
   return scaled.toLocaleString('pt-BR', { maximumFractionDigits: scaled < 10 ? 2 : scaled < 100 ? 1 : 0 }) + UNITS[tier];
 }
 
+/** Espera curta, para botões: "40 s", "3 min", "2 h". Além de um dia não ajuda a decidir. */
+export function wait(seconds: number): string {
+  if (seconds < 60) return `${Math.max(1, Math.ceil(seconds))} s`;
+  if (seconds < 3600) return `${Math.ceil(seconds / 60)} min`;
+  return seconds < 86_400 ? `${Math.ceil(seconds / 3600)} h` : '';
+}
+
 export function duration(seconds: number): string {
   const minutes = Math.round(seconds / 60);
   if (minutes < 60) return `${minutes} min`;

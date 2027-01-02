@@ -26,6 +26,8 @@ export function hasBetter(game: Game, id: HeroId, slot: Slot): boolean {
 /** Miolo de um botão de item: ícone, aprimoramento e marcas. */
 export const itemFace = (item: Item) =>
   `<img src="${itemIcon(item)}" alt="" width="32" height="32">${item.plus ? `<i class="plus">+${item.plus}</i>` : ''}`;
+/** Espaço vazio: a sombra do que cabe ali. */
+export const emptyFace = (slot: Slot) => `<img src="${itemIcon({ id: 0, slot, rarity: 0, level: 1, plus: 0, name: 0, mods: {}, locked: false })}" alt="" width="32" height="32">`;
 const label = (item: Item, hero?: HeroId) =>
   `${itemName(item, hero)}${item.plus ? ` +${item.plus}` : ''}, ${RARITIES[item.rarity].name}`;
 
@@ -104,16 +106,16 @@ export function openArsenal(game: Game, hero: HeroId, slot: Slot, changed: () =>
     const el = box(), scroll = el.scrollTop;
     const bag = save.bag.filter((i) => !filter || i.slot === filter).sort(byWorth);
     const junk = save.bag.filter((i) => !i.locked && i.rarity <= 1);
-    el.innerHTML = `<div class="tree-head"><div><h2 id="gear-name">Arsenal</h2><p>${shardsText(save.shards)}</p></div><button type="button" id="gear-close">Fechar</button></div>
+    el.innerHTML = `<div class="tree-head"><h2 id="gear-name">Arsenal</h2><p class="purse"><b>${compact(save.shards)}</b> ${save.shards === 1 ? 'fragmento' : 'fragmentos'}</p><button type="button" id="gear-close">Fechar</button></div>
       <div class="tabs" role="group" aria-label="Herói">${HERO_IDS.filter((id) => save.levels[id] !== undefined).map((id) => `<button type="button" id="h-${id}" data-h="${id}" aria-pressed="${id === hero}">${HEROES[id].name}</button>`).join('')}</div>
       <div class="worn">${SLOTS.map((s) => {
         const item = save.gear[hero]?.[s];
-        return `<div><span>${SLOT_NAMES[s]}</span>${item ? button(item, true) : `<button type="button" class="item empty" id="e-${s}" data-s="${s}" aria-label="${SLOT_NAMES[s]}: vazio"></button>`}</div>`;
+        return `<div><span>${SLOT_NAMES[s]}</span>${item ? button(item, true) : `<button type="button" class="item empty" id="e-${s}" data-s="${s}" aria-label="${SLOT_NAMES[s]}: vazio">${emptyFace(s)}</button>`}</div>`;
       }).join('')}<button type="button" id="g-best" ${SLOTS.some((s) => hasBetter(game, hero, s)) ? '' : 'disabled'}>Equipar os melhores</button></div>
       <div class="detail gear-detail" aria-live="polite">${detail()}</div>
       ${forgeBox()}
       <div class="bar-title"><h3>Mochila ${save.bag.length}/${BAG_SIZE}</h3><div class="tabs" role="group" aria-label="Filtrar mochila">${([null, ...SLOTS] as const).map((s) => `<button type="button" id="f-${s ?? 'all'}" data-f="${s ?? ''}" aria-pressed="${s === filter}">${s ? SLOT_NAMES[s] : 'Tudo'}</button>`).join('')}</div></div>
-      <div class="bag">${bag.map((i) => button(i)).join('') || '<p class="lore">Nada aqui.</p>'}</div>
+      <div class="bag">${bag.map((i) => button(i)).join('') || `<p class="lore">${save.bag.length ? 'Nada deste tipo. Toque em "Tudo" para ver o resto da mochila.' : 'Nada aqui ainda.'}</p>`}</div>
       <div class="row"><label>Desmanchar ao cair: <select id="g-auto">${['Nada', 'Comuns', 'Até incomuns', 'Até raros', 'Até épicos'].map((t, i) => `<option value="${i - 1}" ${save.autoSalvage === i - 1 ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <button type="button" id="g-junk" ${junk.length ? '' : 'disabled'}>${asking ? `Confirmar: desmanchar ${junk.length}` : 'Desmanchar comuns e incomuns'}</button></div>`;
     el.scrollTop = scroll;
@@ -170,7 +172,7 @@ export function openStages(game: Game, changed: () => void) {
   const { save } = game, el = document.getElementById('stages') as HTMLDialogElement;
   const bosses: number[] = [];
   for (let s = Math.floor(save.maxStage / STAGES_PER_ZONE) * STAGES_PER_ZONE; s > 0 && bosses.length < 8; s -= STAGES_PER_ZONE) bosses.push(s);
-  el.innerHTML = `<div class="tree-head"><div><h2>Voltar a uma fase</h2><p>O grupo repete a fase escolhida até você mandar avançar. Chefes deixam cair itens melhores, e só eles têm boa chance de lendário.</p></div><button type="button" id="stages-close">Fechar</button></div>
+  el.innerHTML = `<div class="tree-head"><h2>Voltar a uma fase</h2><button type="button" id="stages-close">Fechar</button></div><p>O grupo repete a fase escolhida até você mandar avançar. Chefes deixam cair itens melhores, e só eles têm boa chance de lendário.</p>
     <form id="stage-form"><label for="stage-n">Fase (1 a ${save.maxStage})</label><input id="stage-n" type="number" inputmode="numeric" min="1" max="${save.maxStage}" value="${save.stage}" required><button class="go">Ir</button></form>
     ${bosses.length ? `<ul class="bosses">${bosses.map((s) => {
       const { zone } = zoneOf(s), i = (s / STAGES_PER_ZONE - 1) % LEGENDS.length;

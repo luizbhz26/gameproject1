@@ -1,5 +1,5 @@
 import './style.css';
-import { hasBetter, itemFace, openArsenal, openStages, refreshArsenal } from './arsenal';
+import { emptyFace, hasBetter, itemFace, openArsenal, openStages, refreshArsenal } from './arsenal';
 import { heroLook, lookKey } from './art/dress';
 import { drawPortrait } from './art/portrait';
 import { portraitScene } from './art/scenery';
@@ -10,11 +10,12 @@ import { openMixer, readFeel, readQuality, speaker } from './mixer';
 import { DANGERS, openCodex } from './codex';
 import { HEROES, HERO_IDS, MAX_PARTY, STAGES_PER_ZONE, type HeroId } from './data';
 import {
-  RETRY_SECONDS, TICK, leaveTrial, placeOf, advance, changesSince, className, createGame, snapshot, heroStats, freePoints, levelCost, levelUp, maxAffordable, newSave, rebirth, setPushing, tick, toggleParty, zoneOf,
+  RETRY_SECONDS, TICK, leaveTrial, placeOf, advance, changesSince, className, createGame, snapshot, heroStats, freePoints, levelCost, levelUp, maxAffordable, newSave, rebirth, setPushing, tick, toggleParty, zoneOf, equipBest, levelParty, partyQuote, swapParty,
   type Battle, type Game, type GameEvent, type Save, type Snapshot,
 } from './engine';
 import { describeMods } from './describe';
-import { compact, duration } from './format';
+import { compact, duration, wait as shortly } from './format';
+import { makeIncome } from './income';
 import { FEATS } from './deeds';
 import { fallReport } from './fall';
 import { openJournal } from './journal';
@@ -39,6 +40,7 @@ let halted = stored.broken;
 const sound = new Sound();
 let stage: Stage | null = null;
 let buyAmount = 1;
+const income = makeIncome();
 
 // ---------- Avisos ----------
 
@@ -54,7 +56,8 @@ function drawSlots(card: Card, id: HeroId) {
     b.dataset.v = key;
     b.classList.toggle('empty', !item);
     b.style.setProperty('--c', item ? RARITIES[item.rarity].color : '');
-    b.innerHTML = (item ? itemFace(item) : '') + (better ? '<i class="up">▲</i>' : '');
+    b.classList.toggle('better', better);
+    b.innerHTML = (item ? itemFace(item) : emptyFace(slot)) + (better ? '<i class="up">▲</i>' : '');
     b.title = `${SLOT_NAMES[slot]}: ${item ? itemName(item, id) : 'vazio'}${better ? ' (há algo melhor na mochila)' : ''}`;
     b.setAttribute('aria-label', b.title);
   });
@@ -103,7 +106,7 @@ interface Card { root: HTMLElement; portrait: string; shown?: number; set: (name
 function makeCard(id: HeroId): Card {
   const root = document.createElement('article');
   root.innerHTML = `<button type="button" class="face" aria-label="Ler a história"><canvas width="69" height="78"></canvas></button>
-    <div><h3><b data-f="name"></b><span data-f="level"></span></h3><p class="class" data-f="class"></p><p class="stats" data-f="stats"></p>
+    <div class="who"><h3><b data-f="name"></b><span data-f="level"></span></h3><div class="sum"><p class="class" data-f="class"></p><p class="stats"><span title="Vida"><svg viewBox="0 0 9 9" width="14" height="14" shape-rendering="crispEdges" aria-hidden="true"><path fill="#c4483c" d="M1 1h3v1h1V1h3v1h1v3H8v1H7v1H6v1H5v1H4V8H3V7H2V6H1V5H0V2h1z"/></svg><b data-f="hp"></b></span><span title="Ataque"><svg viewBox="0 0 9 9" width="14" height="14" shape-rendering="crispEdges" aria-hidden="true"><path fill="#c9cedb" d="M7 0h2v2H8v1H7v1H6v1H5v1H4v1H3V5H2V4h1V3h1V2h1V1h2z" transform="translate(0 0)"/><path fill="#ae8440" d="M1 4h1v1h1v1h1v1h1v1H4V7H2v1H1v1H0V8h1V7h1V5H1z"/></svg><b data-f="atk"></b></span></p></div>
     <div class="slots">${SLOTS.map((s) => `<button type="button" class="item" data-slot="${s}"></button>`).join('')}</div></div>
     <div class="acts"><button type="button" class="level go"><span data-f="up"></span><span data-f="cost"></span></button>
     <button type="button" class="talents"></button><button type="button" class="party"></button></div>`;
@@ -121,12 +124,31 @@ function makeCard(id: HeroId): Card {
   card.talents.onclick = () => openTree(game, id, () => { save(); refresh(); });
   root.querySelector<HTMLElement>('.face')!.onclick = () => openCodex(game, id);
   card.slots.forEach((b, i) => { b.onclick = () => openArsenal(game, id, SLOTS[i], () => { save(); refresh(); }); });
-  card.party.onclick = () => { toggleParty(game, id); save(); refresh(); };
-  $('heroes').append(root);
+  card.party.onclick = () => changeParty(id);
   return card;
 }
 
 const cards = Object.fromEntries(HERO_IDS.map((id) => [id, makeCard(id)])) as Record<HeroId, Card>;
+
+/** Entra, sai ou troca: com o grupo cheio, pergunta quem dá o lugar. */
+function changeParty(id: HeroId) {
+  const { party, levels } = game.save, inside = party.includes(id), bench = HERO_IDS.filter((h) => levels[h] !== undefined && !party.includes(h));
+  const done = () => { save(); refresh(); };
+  if (inside ? !bench.length : party.length < MAX_PARTY) { toggleParty(game, id); done(); return; }
+  const swap = (out: HeroId, into: HeroId) => () => { swapParty(game, out, into); done(); };
+  const row = (h: HeroId): [string, () => void] => [`${HEROES[h].name}, nível ${levels[h]}`, inside ? swap(id, h) : swap(h, id)];
+  note(inside ? `Quem entra no lugar de ${HEROES[id].name}?` : `${HEROES[id].name} entra no lugar de quem?`, 'A luta atual recomeça com o grupo novo.', [
+    ...(inside ? bench : party).map(row),
+    ...(inside && party.length > 1 ? [['Só dispensar', () => { toggleParty(game, id); done(); }] as [string, () => void]] : []),
+    ['Cancelar', null],
+  ], { kind: 'swap' });
+}
+
+/** Texto do preço: com cinzas de menos, diz quanto falta esperar. */
+function price(cost: number): string {
+  const rate = income.perSecond(), missing = cost - game.save.gold, eta = missing > 0 && rate > 0 ? shortly(missing / rate) : '';
+  return `${compact(cost)} cinzas${eta ? ` · ${eta}` : ''}`;
+}
 
 function purchase(id: HeroId) {
   const level = game.save.levels[id] ?? 1;
@@ -155,11 +177,18 @@ function celebrate(card: Card, id: HeroId, level: number) {
 function setText(el: HTMLElement, text: string) { if (el.textContent !== text) el.textContent = text; }
 
 let drawMini: (() => void) | undefined;
-const drawOrders = startOrders(game, () => { save(); refresh(); });
+const drawOrders = startOrders(game, () => { save(); refresh(); }, (html) => note('Ordens do grupo', html, [['Entendi', null]]));
 
 function refresh() {
   const { save } = game;
   setText($('gold'), compact(save.gold));
+  income.push(save.gold, Date.now() / 1000);
+  const rate = income.perSecond() * 60;
+  setText($('rate'), rate >= 1 ? `+${compact(rate)}/min` : '');
+  const quote = partyQuote(save, buyAmount ? buyAmount * save.party.length : undefined), all = $<HTMLButtonElement>('level-all');
+  all.disabled = !quote.count;
+  setText($('quote'), quote.count ? `+${quote.count} ${quote.count === 1 ? 'nível' : 'níveis'} · ${compact(quote.cost)}` : price(levelCost(Math.min(...save.party.map((id) => save.levels[id]!)))));
+  $('gear-all').hidden = !save.party.some((id) => SLOTS.some((s) => hasBetter(game, id, s)));
   stage?.restyle();
   refreshArsenal(game);
   const call = shrineCall(game), shrine = $('open-shrine');
@@ -173,26 +202,30 @@ function refresh() {
   if ($('bonds').dataset.v !== bondKey) {
     $('bonds').dataset.v = bondKey;
     $('bonds').hidden = !bonds.length;
-    $('bonds').innerHTML = `Elos do grupo: ${bonds.map((b) => `<span title="${b.text}"><b>${b.name}</b> ${describeMods(b.mods)}</span>`).join('')}`;
+    $('bonds').innerHTML = `<span>Elos do grupo:</span>${bonds.map((b) => `<span title="${b.text}"><b>${b.name}</b> ${describeMods(b.mods)}</span>`).join('')}`;
   }
   for (const id of HERO_IDS) {
     const card = cards[id], def = HEROES[id], level = save.levels[id];
     refreshPortrait(card, id);
     const locked = level === undefined, inParty = save.party.includes(id);
     card.root.className = `hero${locked ? ' locked' : inParty ? '' : ' out'}`;
+    // Só muda de lugar quando o grupo muda, para não roubar o foco.
+    const home = $(inParty ? 'heroes' : 'reserve');
+    if (card.root.parentElement !== home) home.append(card.root);
     for (const b of [card.level, card.talents, card.party, ...card.slots]) b.hidden = locked;
     card.set('name', locked ? 'Alguém espera' : def.name);
     card.set('level', locked ? '' : `Nível ${level}`);
     card.set('class', locked ? `Alcance a fase ${def.unlockStage} para encontrar.` : className(id, save.talents[id]));
     card.root.querySelector<HTMLButtonElement>('.face')!.disabled = locked;
-    if (locked) { card.set('stats', ''); card.shown = undefined; continue; }
+    if (locked) { card.shown = undefined; continue; }
     drawSlots(card, id);
     celebrate(card, id, level);
     const { hp, atk } = heroStats(save, id);
-    card.set('stats', `Vida ${compact(hp)} · Ataque ${compact(atk)}`);
+    card.set('hp', compact(hp));
+    card.set('atk', compact(atk));
     const { count, cost } = purchase(id);
     card.set('up', count > 1 ? `Subir ${count} níveis` : 'Subir nível');
-    card.set('cost', `${compact(cost)} cinzas`);
+    card.set('cost', price(cost));
     card.level.disabled = save.gold < cost;
     const points = freePoints(save, id);
     const label = `Talentos|${points}`;
@@ -200,14 +233,21 @@ function refresh() {
       card.talents.dataset.v = label;
       card.talents.innerHTML = `Talentos${points > 0 ? `<span class="points" title="Pontos livres">${points}</span>` : ''}`;
     }
-    setText(card.party, inParty ? 'Dispensar' : save.party.length >= MAX_PARTY ? 'Grupo cheio' : 'Convocar');
-    card.party.disabled = inParty ? save.party.length === 1 : save.party.length >= MAX_PARTY;
+    const bench = HERO_IDS.some((h) => save.levels[h] !== undefined && !save.party.includes(h));
+    setText(card.party, inParty ? (bench ? 'Trocar' : 'Dispensar') : save.party.length >= MAX_PARTY ? 'Trocar' : 'Convocar');
+    card.party.disabled = inParty && !bench && save.party.length === 1;
   }
+  $('reserve-title').hidden = save.party.length === HERO_IDS.length;
 
   drawMini?.();
   drawOrders();
   const { trial } = game.battle, { zone, cycle, step } = placeOf(game);
   setText($('zone'), trial ? TRIALS[trial.id].name : zone.name + (cycle > 1 ? ` · ciclo ${cycle}` : ''));
+  const path = trial ? '' : `${step}`;
+  if ($('path').dataset.v !== path) {
+    $('path').dataset.v = path;
+    $('path').innerHTML = trial ? '' : Array.from({ length: STAGES_PER_ZONE }, (_, i) => `<i class="${i + 1 < step ? 'past' : i + 1 === step ? 'now' : ''}"></i>`).join('');
+  }
   $<HTMLButtonElement>('step').disabled = !!trial;
   setText($('step'), trial ? `Provação, grau ${trial.rank}` : `Fase ${save.stage} · ${step === STAGES_PER_ZONE ? 'chefe' : `${step} de ${STAGES_PER_ZONE}`}`);
   const push = $('push');
@@ -249,7 +289,7 @@ function setMood() {
 }
 
 /** O som de cada botão; os que não estão aqui dão só um toque seco. */
-const CLICKS: Record<string, SfxName> = { learn: 'learn', respec: 'salvage', 'g-on': 'wear', 'g-off': 'wear', 'g-best': 'wear', 'g-plus': 'forge', 'g-break': 'salvage' };
+const CLICKS: Record<string, SfxName> = { learn: 'learn', 'learn-all': 'learn', 'level-all': 'level', 'gear-all': 'wear', respec: 'salvage', 'g-on': 'wear', 'g-off': 'wear', 'g-best': 'wear', 'g-plus': 'forge', 'g-break': 'salvage' };
 /** Segurar Enter repete o clique. Só vale para subir de nível; no resto pularia confirmações. */
 document.addEventListener('keydown', (e) => {
   const b = (e.target as Element).closest?.('button');
@@ -391,6 +431,7 @@ function replaceGame(next: Save) {
   bellRung = next.maxStage >= REBIRTH_STAGE;
   trialsCalled = next.bestStage >= TRIAL_STAGE;
   trip = null;
+  income.reset();
   for (const id of HERO_IDS) cards[id].shown = undefined;
   pendingTime = 0;
   last = Date.now();
@@ -478,6 +519,15 @@ function askRebirth() {
 }
 const visitShrine = () => openShrine(game, () => { save(); refresh(); }, askRebirth);
 
+$('level-all').onclick = () => { levelParty(game, buyAmount ? buyAmount * game.save.party.length : undefined); save(); refresh(); };
+$('gear-all').onclick = () => { for (const id of game.save.party) equipBest(game, id); save(); refresh(); };
+// Clicar fora fecha as janelas. Os avisos ficam: neles, sair é uma resposta. O toque precisa começar e terminar fora.
+for (const d of document.querySelectorAll<HTMLDialogElement>('dialog:not(#note)')) {
+  const outside = (e: MouseEvent) => { const r = d.getBoundingClientRect(); return e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom); };
+  let began = false;
+  d.addEventListener('pointerdown', (e) => { began = outside(e); });
+  d.addEventListener('click', (e) => { if (began && outside(e)) d.close(); });
+}
 $('open-shrine').onclick = visitShrine;
 $('open-fall').onclick = showFall;
 $('open-journal').onclick = () => openJournal(game, () => { save(); refresh(); });

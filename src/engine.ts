@@ -990,6 +990,27 @@ export function buyLegacy(game: Game, id: LegacyId): boolean {
 }
 
 /** Coloca ou tira um herói do grupo e recomeça o combate. */
+/** Quantos níveis `levelParty` compraria agora e por quanto, sem gastar nada. */
+export function partyQuote(save: Save, max = 1000): { count: number; cost: number } {
+  const levels = save.party.map((id) => save.levels[id]!);
+  let count = 0, cost = 0;
+  while (count < max) {
+    const i = levels.indexOf(Math.min(...levels)), next = levelCost(levels[i]);
+    if (cost + next > save.gold) break;
+    cost += next; levels[i]++; count++;
+  }
+  return { count, cost };
+}
+
+/** Um da reserva entra no lugar de um do grupo. */
+export function swapParty(game: Game, out: HeroId, into: HeroId): boolean {
+  const { save } = game;
+  if (!save.party.includes(out) || save.party.includes(into) || save.levels[into] === undefined) return false;
+  save.party = save.party.map((p) => (p === out ? into : p));
+  startBattle(game);
+  return true;
+}
+
 export function toggleParty(game: Game, id: HeroId): boolean {
   const { save } = game;
   if (save.levels[id] === undefined) return false;
