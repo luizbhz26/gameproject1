@@ -1,5 +1,5 @@
 // Materiais e peças que montam os cenários: pedra, arquitetura, estátuas, árvores e objetos animados.
-import { Pix, bayer, mix, type Color } from './pix';
+import { Pix, bayer, mix, vivid, type Color } from './pix';
 
 export type Rng = () => number;
 /** Cor por pixel; `u` vai de -1 (borda esquerda) a 1 (direita). */
@@ -9,13 +9,16 @@ export type Shade = (x: number, y: number, u: number) => Color;
 export interface Tone { ramp: Color[]; window: Color | null; side: number }
 
 const STEPS = 9;
-const BLACK = 0x04030a;
+const BLACK = 0x04030a, NIGHT = 0x06051a;
 
 /** `contrast` cai com a distância: planos ao fundo quase não têm sombra. */
 export function toneOf(base: Color, light: Color, contrast = 1, side = 1, window: Color | null = null): Tone {
+  // No caminho até a luz a cor passa pelo âmbar (luz quente) ou pelo azul (luz fria)
+  const warm = (light >> 16) >= (light & 255), deep = vivid(mix(light, warm ? 0xc04818 : 0x2858c8, 0.42), 1.1);
   const ramp = Array.from({ length: STEPS }, (_, i) => {
     const t = i / (STEPS - 1) * 2 - 1;
-    return t < 0 ? mix(base, BLACK, -t * 0.62 * contrast) : mix(base, light, t * 0.62 * contrast);
+    // Sombra fria e luz saturada no meio do caminho: a rampa muda de matiz, não só de brilho.
+    return t < 0 ? vivid(mix(base, NIGHT, -t * 0.7 * contrast), 1 - t * 0.3 * contrast) : mix(base, mix(deep, light, t), t * 0.68 * contrast);
   });
   return { ramp, window, side };
 }
@@ -55,8 +58,8 @@ export function stone(tone: Tone, bw = 9, bh = 5, form = 0.26, bias = 0): Shade 
     let v = 0.46 + bias + u * tone.side * form + (h - 0.5) * 0.2;
     if (jy === 0 || jx === 0) v -= h < 0.8 ? 0.16 : 0.02;
     else if (jy === 1) v += h > 0.4 ? 0.1 : 0;
-    const g = hash(x, y);
-    if (g < 0.05) v -= 0.12; else if (g > 0.965) v += 0.12;
+    const g = hash(x >> 1, y);
+    if (g < 0.03) v -= 0.12; else if (g > 0.98) v += 0.12;
     return at(tone, v);
   };
 }
@@ -89,7 +92,8 @@ export function limb(p: Pix, x1: number, y1: number, r1: number, x2: number, y2:
     const r = r1 + (r2 - r1) * t, d = Math.hypot(ox, oy);
     if (d > r + 0.2) continue;
     if (tube) { const q = ((x - x1) * dy - (y - y1) * dx) / span; ox = q * dy / span; oy = -q * dx / span; }
-    const n = rough ? (noise(x / 3.2, y / 5) - 0.5) * rough * 2 : 0;
+    // Na casca o veio corre ao longo do galho; no resto, a aspereza é manchada.
+    const n = !rough ? 0 : tube ? (noise(((x * dy - y * dx) / span) / 1.5 + 400, ((x * dx + y * dy) / span) / 13 + 400) - 0.5) * rough * 1.9 : (noise(x / 3.2, y / 5) - 0.5) * rough * 1.6;
     p.set(x, y, at(tone, 0.45 + bias + ((ox * tone.side * 0.75 - oy * 0.65) / (r + 0.5)) * 0.42 + n));
   }
 }

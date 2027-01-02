@@ -8,21 +8,31 @@ import { GROUND_Y, TILE, VIEW_H, along, bonfire, context, crowsOf, fire, layer, 
 
 // ---------- Peças ----------
 
-/** Neve acumulada em tudo que tem topo, na espessura `depth`. */
+/** Neve acumulada em tudo que tem topo, na espessura `depth`. Galho fino só segura um fio. */
 export function snowcap(p: Pix, color: Color, depth: number) {
-  const shade = mix(color, 0x5c84ac, 0.42), { w, h, data } = p, src = data.slice();
+  const shade = mix(color, 0x5c84ac, 0.3), deep = mix(color, 0x3c5c90, 0.55), { w, h, data } = p, src = data.slice();
   for (let x = 0; x < w; x++) for (let y = 1; y < h; y++) {
     if (!(src[y * w + x] >>> 24) || src[(y - 1) * w + x] >>> 24) continue;
-    const d = Math.max(1, Math.round(depth * (0.5 + noise(x / 4, y / 9) * 0.9)));
-    for (let j = -1; j < d; j++) p.set(x, y + j, j >= d - 1 && d > 1 ? shade : color);
+    let run = 1;
+    while (run < depth * 2 && y + run < h && src[(y + run) * w + x] >>> 24) run++;
+    const d = Math.max(1, Math.min(Math.ceil(run * 0.45), Math.round(depth * (0.5 + noise(x / 4, y / 9) * 0.9))));
+    for (let j = run > 3 ? -1 : 0; j < d; j++) p.set(x, y + j, d < 2 ? (run < 3 ? shade : color) : j >= d - 1 ? deep : j >= d - 2 && d > 2 ? shade : color);
   }
 }
 
-/** Copa densa: folhas em montes, mais claras em cima. */
+/** Copa densa: tufos redondos que se sobrepõem, cada um com topo claro e barriga escura. */
 export function foliage(p: Pix, cx: number, cy: number, rx: number, ry: number, tone: Tone) {
-  for (let y = Math.floor(cy - ry); y < cy + ry; y++) for (let x = Math.floor(cx - rx); x < cx + rx; x++) {
-    const d = Math.hypot((x - cx) / rx, (y - cy) / ry), n = fbm(x / 9, y / 5, 3), leaf = hash(x >> 1, y);
-    if (d + (n - 0.5) * 1.2 + (leaf - 0.5) * 0.14 < 0.86) p.set(x, y, at(tone, 0.4 + (n - 0.5) * 0.9 - ((y - cy) / ry) * 0.24 + (leaf - 0.5) * 0.3));
+  const gx = Math.max(5, Math.min(11, rx * 0.13)), gy = gx * 0.62, seed = Math.round(cx * 7 + cy * 13);
+  // De cima para baixo: o tufo de baixo cobre a barriga do de cima
+  for (let row = Math.floor(-ry / gy); row * gy < ry; row++) for (let col = Math.floor(-rx / gx); col * gx < rx; col++) {
+    const px = (col + (row & 1) * 0.5 + (hash(col + seed, row) - 0.5) * 0.7) * gx, py = (row + (hash(col, row + seed) - 0.5) * 0.7) * gy;
+    if (Math.hypot(px / rx, py / ry) + (hash(col + 90, row + seed) - 0.5) * 0.44 > 0.84) continue;
+    const r = gx * (0.68 + hash(col + seed, row + 50) * 0.5), flat = 0.68, base = 0.42 - (py / ry) * 0.16 + (hash(row + seed, col) - 0.5) * 0.2;
+    for (let j = -Math.ceil(r * flat); j <= r * flat + 2; j++) for (let i = -Math.ceil(r) - 1; i <= r + 1; i++) {
+      // Borda recortada em folhas de dois pixels
+      const d = Math.hypot(i / r, j / (r * flat)) + (hash((cx + px + i) >> 1, cy + py + j) - 0.5) * 0.42;
+      if (d < 1) p.set(cx + px + i, cy + py + j, at(tone, base + ((i * tone.side * 0.4 - j * 1.3) / r) * 0.3 - (d > 0.8 && j > 0 ? 0.16 : 0) + (hash((cx + px + i) >> 1, (cy + py + j) | 0) > 0.86 ? 0.13 : 0)));
+    }
   }
 }
 
@@ -60,12 +70,36 @@ export function leaning(p: Pix, x: number, base: number, w: number, h: number, s
   for (let j = 0; j < own.h; j++) { const up = own.h - 2 - j, dx = Math.round(up * slant); for (let i = 0; i < own.w; i++) { const v = own.data[j * own.w + i]; if (v >>> 24) p.set(x - cx + i + dx, base - up, ((v & 255) << 16) | (v & 0xff00) | ((v >> 16) & 255)); } }
 }
 
-/** Espada colossal fincada no chão. */
+/** Espada colossal fincada no chão: lâmina chanfrada com canaleta, guarda, punho enrolado e pomo. */
 export function bigSword(p: Pix, x: number, base: number, h: number, lean: number, tone: Tone) {
-  const w = h * 0.075, X = (s: number, u: number) => x + s + lean * u * h * 0.24, Y = (u: number) => base - u * h, steel = (i: number, y: number, u: number) => at(tone, 0.42 + u * tone.side * 0.1 + (noise(i / 1.6, y / 22) - 0.5) * 0.3);
-  p.poly([X(-w, 0), base + 3, X(w, 0), base + 3, X(w, 0.68), Y(0.68), X(-w, 0.68), Y(0.68)], (i, y, u) => (Math.abs(u) < 0.16 ? at(tone, 0.14) : u * tone.side > 0 ? at(tone, 0.72 + (hash(i, y >> 2) - 0.5) * 0.2) : steel(i, y, u)));
-  p.poly([X(-w * 3.6, 0.66), Y(0.67), X(w * 3.6, 0.66), Y(0.65), X(w * 3.2, 0.7), Y(0.71), X(-w * 3.2, 0.7), Y(0.72)], at(tone, 0.56)); p.line(X(-w * 3.4, 0.71), Y(0.72), X(w * 3.4, 0.71), Y(0.71), at(tone, 0.9));
-  limb(p, X(0, 0.7), Y(0.7), w * 0.5, X(0, 0.94), Y(0.94), w * 0.5, tone); p.disc(X(0, 0.96), Y(0.96), w * 0.62, (i, j) => at(tone, 0.56 + ((i - X(0, 0.96)) * tone.side - (j - Y(0.96))) / w * 0.3));
+  const w = Math.max(2, h * 0.07), a = Math.atan(lean * 0.24), sin = Math.sin(a), cos = Math.cos(a), id = Math.round(x + h), reach = w * 4 + Math.abs(sin) * h;
+  const GUARD = h * 0.68, GRIP = h * 0.73, POMMEL = h * 0.95;
+  for (let y = Math.max(0, Math.floor(base - h * 1.04)); y <= base + 3; y++) for (let i = Math.floor(x - reach); i <= x + reach; i++) {
+    const dx = i - x, up = base - y, s = dx * cos - up * sin, t = dx * sin + up * cos, lit = s * tone.side, side = Math.abs(s);
+    let v = -1;
+    if (t < GUARD) {
+      // O fio é mordido em poucos lugares, com lascas largas
+      const bite = noise(t / 5 + id, s > 0 ? 3 : 9), edge = w - Math.max(0, bite - 0.72) * w * 2.2, wear = noise(s / 2.2 + id, t / 24) - 0.5;
+      if (side > edge) continue;
+      if (side < w * 0.17) v = lit > 0 ? 0.3 : 0.1;
+      else if (side > edge - Math.max(1, w * 0.17)) v = lit > 0 ? 0.96 : 0.5;
+      else v = (lit > 0 ? 0.66 : 0.3) + wear * 0.26;
+      v -= Math.max(0, 1 - (GUARD - t) / (w * 1.6)) * 0.26;
+      if (t < h * 0.1) v -= 0.1;
+    } else if (t < GRIP) {
+      const span = w * 3.5, droop = (side / span) ** 2 * w * 0.5, top = GRIP - droop * 0.4, low = GUARD - droop;
+      if (side > span || t > top || t < low) continue;
+      v = t > top - 1.2 ? 0.95 : t < low + 1.2 ? 0.14 : 0.5 + (lit / span) * 0.16;
+      if (side > span - w * 0.55) v += 0.1; else if (side < w * 0.8) v = t > top - 1.2 ? 1 : 0.68 - (Math.abs(s) / w) * 0.3;
+    } else if (t < POMMEL) {
+      const r = w * 0.46;
+      if (side > r) continue;
+      v = 0.42 + (lit / r) * 0.3 - (Math.floor((t + s * 0.7) / Math.max(2, w * 0.42)) & 1 ? 0.2 : 0);
+    }
+    const q = Math.hypot(s, t - POMMEL - w * 0.3) / (w * 0.78);
+    if (q < 1) v = q < 0.34 ? 0.16 : 0.5 + ((lit + t - POMMEL - w * 0.3) / w) * 0.36;
+    if (v >= 0) p.set(i, y, at(tone, v));
+  }
 }
 
 /** Rosto de madeira pendurado por um fio. */
@@ -164,7 +198,7 @@ export function grove(mood: number): Scene {
   mist(giant, 110, 202, c.sky[4], 0, 0.9);
 
   const far = tile();
-  along(20, rng, (i) => tree(far, i, 206, 130 + rng() * 60, 5 + rng() * 3, tone(0.52, 0.6), rng, { spread: 0.9 }));
+  along(13, rng, (i) => tree(far, i, 206, 110 + rng() * 50, 5 + rng() * 3, tone(0.52, 0.6), rng, { spread: 0.9, gen: 1 }));
   along(13, rng, (i) => foliage(far, i, 26 + rng() * 22, 40, 12, leaf(0.44)));
   mist(far, 120, 206, c.sky[3], 0, 0.78);
 
@@ -188,12 +222,21 @@ export function grove(mood: number): Scene {
   mist(near, 168, 212, mix(c.haze, c.dark, 0.3), 0, 0.34);
 
   // Tapete de folhas sobre terra e raízes
-  const play = tile(), g = toneOf(mix(c.dark, c.haze, 0.22), c.light, 0.85, -1), red = leaf(0.1);
+  const play = tile(), g = toneOf(mix(c.dark, c.haze, 0.22), c.light, 0.85, -1), red = leaf(0.1), drift = (i: number, y: number) => fbm(i / 48, y / 12 + 8, 3, 15);
   for (let y = 0; y < VIEW_H - GROUND_Y; y++) for (let i = 0; i < TILE; i++) {
-    const big = 1 + (y > 18 ? 1 : 0) + (y > 38 ? 1 : 0), a = Math.floor(i / big / 1.6), b = Math.floor(y / big), h = hash(a % Math.floor(TILE / big / 1.6), b + big * 77), cover = fbm(i / 48, y / 12 + 8, 3, 15), root = Math.abs(fbm(i / 72, y / 18 + 60, 3, 10) - 0.5);
+    const cover = drift(i, y), root = Math.abs(fbm(i / 72, y / 18 + 60, 3, 10) - 0.5);
     let color = at(g, 0.36 + (noise(i / 4, y / 2, 180) - 0.5) * 0.34 - y / 300);
-    if (root < 0.016 + y * 0.0002) color = at(g, root < 0.006 ? 0.78 : 0.5); else if (h < (cover - 0.3) * 2.1) color = at(red, 0.24 + hash(a, b + 5) * 0.56 - y / 400);
+    if (root < 0.016 + y * 0.0002) color = at(g, root < 0.006 ? 0.78 : 0.5); else if (cover > 0.52) color = at(red, 0.06 + (cover - 0.52) * 0.8);
     play.set(i, GROUND_Y + y, color);
+  }
+  // Folha a folha, do fundo para a frente: crescem com a proximidade e cada uma deixa a sua sombra
+  for (let y = 0; y < VIEW_H - GROUND_Y; y++) for (let n = 0; n < 150 - y * 1.9; n++) {
+    const i = rng() * TILE, cover = drift(i, y);
+    if (rng() > (cover - 0.3) * 3.4) continue;
+    const long = 2 + Math.floor(y / 15 + rng() * 1.6), tall = y > 26 && rng() < 0.6 ? 2 : 1, v = 0.2 + rng() * 0.52 + (cover - 0.5) * 0.5 - y / 380, lean = rng() < 0.5 ? 1 : -1;
+    play.rect(i + 1, GROUND_Y + y + tall, long - 1, 1, at(red, 0.03));
+    for (let j = 0; j < tall; j++) play.rect(i + j * lean, GROUND_Y + y + j, long - j, 1, at(red, v - j * 0.2));
+    if (long > 3) play.set(i + (lean > 0 ? 0 : long - 1), GROUND_Y + y, at(red, v + 0.24));
   }
   for (let i = 0; i < TILE; i++) { const h = Math.round(hash(i >> 1, 8) * 4); for (let j = 1; j <= h; j++) play.set(i, GROUND_Y - j, hash(i, j) < 0.5 ? at(red, 0.5) : at(g, 0.5)); }
   // Um córrego entre as raízes, com folhas boiando

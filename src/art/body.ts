@@ -1,5 +1,5 @@
 // Ferramentas para esculpir personagens: volumes com luz, separados por contorno interno.
-import { Pix, mix, pack, type Color } from './pix';
+import { Pix, mix, pack, vivid, type Color } from './pix';
 
 /** Textura de um material, presa ao membro: acompanha o movimento em vez de escorrer por ele. */
 export type Tex = 'mail' | 'worn' | 'weave' | 'leather' | 'fur' | 'skin' | 'scales' | 'bark' | 'bone';
@@ -23,18 +23,19 @@ const noise = (x: number, y: number) => NOISE[((y & 63) << 6) | (x & 63)];
 /** Quanto clarear ou escurecer, em meios-tons. `a` corre ao longo da peça e `c` a atravessa, em pixels. */
 const GRAIN: Record<Tex, (a: number, c: number) => number> = {
   mail: (a, c) => (a & 1 ? -1 : ((c + (a & 2 ? 1 : 0)) & 1 ? 1 : -2)),
-  worn: (a, c) => { const n = noise((a + c) >> 1, a - c); return n < 13 ? -2 : n > 243 ? 1 : 0; },
-  weave: (a, c) => { const patch = noise(a >> 2, c >> 2); return patch < 44 && (a + c) & 1 ? -1 : patch > 226 && (a - c) % 3 === 0 ? 1 : 0; },
-  leather: (a, c) => { const n = noise(a, c); return n < 26 ? -1 : n > 246 ? 1 : noise(a >> 2, (c >> 2) + 9) < 40 ? -1 : 0; },
+  worn: (a, c) => { const n = noise((a + c) >> 1, (a - c) >> 1); return n < 9 ? -2 : n > 247 ? 1 : 0; },
+  weave: (a, c) => { const n = noise((a + (c & 2)) >> 3, (c >> 1) + 3); return n < 52 ? -1 : n > 222 ? 1 : 0; },
+  leather: (a, c) => { const n = noise((a + c) >> 2, (c >> 1) + 9); return n < 40 ? -1 : n > 232 ? 1 : 0; },
   fur: (a, c) => { const n = noise((a + (c & 1) * 2) >> 2, c + 5); return n < 74 ? -1 : n > 196 ? 1 : 0; },
-  skin: (a, c) => { const n = noise((a >> 1) + 17, c >> 1); return n < 20 ? -1 : n > 246 ? 1 : 0; },
+  skin: (a, c) => (noise((a >> 2) + 17, c >> 1) < 22 ? -1 : 0),
   scales: (a, c) => { const row = a >> 1, u = (c + (row & 1) * 2) & 3; return a & 1 ? (u === 0 ? -2 : 0) : u === 2 ? 1 : 0; },
   bark: (a, c) => { const n = noise(a >> 2, c + 31); return n < 70 ? -2 : n > 214 ? 1 : 0; },
   bone: (a, c) => { const n = noise(a >> 1, c + 40); return n < 24 ? -2 : 0; },
 };
 
-export const mat = (base: Color, metal = false, shadow: Color = 0x100c20, light: Color = 0xffe8c4): Mat => ({
-  tones: [mix(base, shadow, 0.72), mix(base, shadow, 0.42), base, mix(base, light, metal ? 0.36 : 0.24), mix(base, light, metal ? 0.76 : 0.46)],
+/** A rampa muda de matiz: a sombra esfria e ganha cor, a luz esquenta. Só escurecer deixaria tudo cor de barro. */
+export const mat = (base: Color, metal = false, shadow: Color = 0x120c30, light: Color = 0xffe2b0): Mat => ({
+  tones: [vivid(mix(base, shadow, 0.74), 1.3), vivid(mix(base, shadow, 0.42), 1.28), vivid(base, 1.1), vivid(mix(base, light, metal ? 0.38 : 0.28), 1.12), mix(base, light, metal ? 0.8 : 0.56)],
   metal,
 });
 
@@ -100,7 +101,7 @@ export class Sculptor {
       // Luz rebatida do chão na borda inferior
       return ny < -0.74 ? 4 : l > -0.08 ? 2 : l > -0.34 ? 1 : 0;
     }
-    return l > 0.52 ? (l > 0.88 ? 7 : l > 0.7 ? 6 : 5) : l > 0.18 ? 4 : l > -0.02 ? 3 : l > -0.28 ? 2 : l > -0.6 ? 1 : 0;
+    return l > 0.5 ? (l > 0.93 ? 8 : l > 0.8 ? 7 : l > 0.64 ? 6 : 5) : l > 0.18 ? 4 : l > -0.02 ? 3 : l > -0.28 ? 2 : l > -0.6 ? 1 : 0;
   }
 
   /**
@@ -256,15 +257,22 @@ export class Sculptor {
     const { all, main: { data, w, h } } = this;
     const side = this.sun < 0 ? -1 : 1;
     const x0 = Math.max(1, all[0] - 1), y0 = Math.max(1, all[1] - 1), x1 = Math.min(w - 2, all[2] + 1), y1 = Math.min(h - 2, all[3] + 1);
-    const lit: number[] = [], back: number[] = [], edge: number[] = [];
+    const lit: number[] = [], back: number[] = [], edge: number[] = [], ink: number[] = [];
     for (let y = y0; y <= y1; y++) for (let i = y * w + x0, end = y * w + x1; i <= end; i++) {
       if (data[i]) { if (!data[i + side] || !data[i - w]) lit.push(i); else if (!data[i - side]) back.push(i); }
       else if (data[i - 1] || data[i + 1] || data[i - w] || data[i + w]) edge.push(i);
     }
     for (const i of lit) data[i] = pack(mix(unpack(data[i]), rim, data[i + side] ? 0.24 : 0.46));
     for (const i of back) data[i] = pack(mix(unpack(data[i]), 0x7884a8, 0.24));
-    const o = pack(outline);
-    for (const i of edge) data[i] = o;
+    // O peso desce: os pés escurecem um pouco e o olhar fica no rosto e na arma.
+    const foot = Math.min(h - 1, all[3]), rise = (foot - Math.max(0, all[1])) * 0.42;
+    for (let y = Math.max(0, Math.ceil(foot - rise)); y <= foot; y++) {
+      const k = Math.floor(((y - foot + rise) / rise) * 4) * 14;
+      if (k > 0) for (let i = y * w + x0, end = y * w + x1; i <= end; i++) if (data[i]) data[i] = dim(data[i], k);
+    }
+    // Contorno com um resto da cor que ele cerca, em vez de preto por igual
+    for (const i of edge) { const near = data[i + 1] || data[i - 1] || data[i + w] || data[i - w]; ink.push(pack(mix(unpack(near), outline, 0.84))); }
+    for (let i = 0; i < edge.length; i++) data[edge[i]] = ink[i];
   }
 }
 

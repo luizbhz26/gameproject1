@@ -6,6 +6,12 @@ export const mix = (a: Color, b: Color, t: number): Color => {
   const ch = (s: number) => Math.round(((a >> s) & 255) + (((b >> s) & 255) - ((a >> s) & 255)) * t) << s;
   return ch(16) | ch(8) | ch(0);
 };
+/** Afasta (k > 1) ou aproxima (k < 1) a cor do cinza de mesmo brilho. */
+export const vivid = (c: Color, k: number): Color => {
+  const l = ((c >> 16) & 255) * 0.3 + ((c >> 8) & 255) * 0.59 + (c & 255) * 0.11;
+  const ch = (s: number) => Math.max(0, Math.min(255, Math.round(l + (((c >> s) & 255) - l) * k))) << s;
+  return ch(16) | ch(8) | ch(0);
+};
 export const pack = (c: Color, a = 255) => ((a << 24) | ((c & 255) << 16) | (c & 0xff00) | (c >> 16)) >>> 0;
 
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];

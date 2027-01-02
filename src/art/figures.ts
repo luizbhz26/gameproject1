@@ -297,7 +297,8 @@ export class Figure {
   /** Devolve o joelho, para o manto cobri-lo. */
   private leg(hip: Pt, foot: Foot, k: number, behind: boolean): Pt {
     const { look, art } = this;
-    const shade = (m: Mat) => (behind ? darker(m, 0.26) : m);
+    // A perna de trás recua para a sombra: é o que dá profundidade ao par
+    const shade = (m: Mat) => (behind ? darker(m, 0.42) : m);
     const ankle: Pt = [foot.x, foot.y + 3.6 + Math.max(0, -foot.pitch) * 4];
     const at = reach(hip, ankle, 28.6);
     const knee = joint(hip, at, 14.6, 14.2, -1);
@@ -489,7 +490,7 @@ export class Figure {
     const { look, art } = this;
     const { t, walk, lag, rage } = k;
     const len = 46 * look.cape;
-    const wind = 3 + walk * 18 + (striking ? 6 : 0) + rage * 7;
+    const wind = 7 + walk * 14 + (striking ? 6 : 0) + rage * 7;
     const n = 9;
     const l: Pt[] = [], r: Pt[] = [];
     const a = C(-7 * b, 11.5), c = C(5 * b, 11.5);
@@ -498,7 +499,7 @@ export class Figure {
       const wave = Math.sin(t * (2.6 + walk * 5 + rage * 3) - u * 4.2) * u * (1.2 + walk * 3 + rage * 2);
       const back = -u * wind * (0.45 + u * 0.75) - lag * u * u * 1.5;
       const drop = len * u * (1 - walk * 0.18 * u);
-      l.push([a[0] + back - u * 4 * b + wave, a[1] - drop + Math.sin(t * 3 - u * 3) * u * walk * 2]);
+      l.push([a[0] + back - (u * 4 + Math.sin(u * Math.PI * 0.8) * 2.2) * b + wave, a[1] - drop + Math.sin(t * 3 - u * 3) * u * walk * 2]);
       r.push([lerp(c[0], pelvis[0] + 4 * b, Math.min(1, u * 1.6)) + back * 0.75 + wave * 0.7, c[1] - drop - u]);
     }
     const hem: Pt[] = [];
@@ -518,7 +519,7 @@ export class Figure {
       if (look.scale > 1.5) for (const v of [0.34, 0.5, 0.66]) art.part((p) => { const q = across(0.3, v); art.line(p, [q[0], q[1] + 2.4], [q[0], q[1] - 2.4], look.trim.tones[2]); art.line(p, [q[0] - 1.8, q[1]], [q[0] + 1.8, q[1]], look.trim.tones[2]); art.dot(p, q, look.trim.tones[4]); });
     } else for (const [u, v] of [[0.3, 0.62], [0.55, 0.8], [0.2, 0.86]]) { const q = across(u, v); art.part((p) => { art.dot(p, q, m.tones[0], 1.2, 2.6); }); }
     // Debrum na borda de fora e brasa na barra rasgada
-    if (look.trim.metal) art.part((p) => { for (let i = 0; i < n; i++) art.line(p, rest([l[i][0] + 0.8, l[i][1]]), rest([l[i + 1][0] + 0.8, l[i + 1][1]]), look.trim.tones[2]); });
+    if (look.trim.metal) art.part((p) => { for (let i = 1; i < n; i++) art.line(p, rest([l[i][0] + 0.8, l[i][1]]), rest([l[i + 1][0] + 0.8, l[i + 1][1]]), look.trim.tones[i < 6 ? 1 : 2]); });
     if (rage) for (const i of [1, 4, 7]) { const [x, y] = rest(hem[i]); fire(k, x, y, 10 * rage, look.glow, 5); }
     else if (look.head === 'pyre' || look.head === 'ember') for (let i = 0; i < 8; i++) { const q = rest(hem[i]), e = rest(hem[i + 1]); art.line(this.pix, q, e, (i + Math.floor(t * 6)) % 3 ? look.glow : 0xffe090); }
   }
