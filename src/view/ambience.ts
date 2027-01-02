@@ -46,6 +46,8 @@ export class Ambience {
   }
 
   /** Tira do palco o que sobrevive à troca de cena, antes que os planos sejam destruídos. */
+  /** Força dos clarões, de 0 a 1. */
+  flare = 1;
   detach() { for (const o of [this.heavens, this.flash, this.bolt]) o.removeFromParent(); }
 
   /** Descarta as texturas da cena anterior, cujos sprites já se foram com os planos. */
@@ -189,7 +191,7 @@ export class Ambience {
     }
     // Um clarão só, que some devagar: nada de piscar.
     this.lit = Math.max(0, this.lit - dt * 1.7);
-    this.flash.alpha = this.lit ** 2 * 0.26;
+    this.flash.alpha = this.lit ** 2 * 0.26 * this.flare;
     this.bolt.alpha = Math.min(1, this.lit ** 3 * 1.6);
     this.bolt.visible = this.flash.visible = this.lit > 0;
   }

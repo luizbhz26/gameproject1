@@ -41,6 +41,8 @@ export interface Lens {
   jolt(power: number, dx?: number): void;
   dim(alpha: number, seconds: number): void;
   flash(color: number, alpha: number): void;
+  /** Parada de impacto, em segundos reais. */
+  stop(seconds: number): void;
   focus(x: number, amount: number): void;
 }
 
@@ -524,15 +526,24 @@ export class Effects {
     for (let i = 0; i < 5; i++) this.spawn({ x: who.x + rand(-11, 11) * who.size, y: who.y - rand(0, 8), vy: rand(-60, -30), life: rand(0.3, 0.6), size: 1 }, pick(pal.slice(0, 3)));
   }
 
+  /** Subida de nível: a luz brota do chão e sobe pelo corpo. */
+  ascend(t: Spot) {
+    const { x } = t, s = t.size, gold = 0xffd68a;
+    this.light(x, t.y - t.height * 0.5, 70 * s, gold, 0.7, 0.8);
+    this.ring(x, t.y, 4, 30 * s, 0xffe2a0, 0.5, 0.3, 4);
+    this.act(0.6, (p) => { const a = (1 - p) ** 1.5, w = 13 * s * (1 - p * 0.6); this.lit.beam(x, t.y - t.height * (0.5 + smooth(p * 2) * 1.1), t.y, w * 2, gold, 0.45 * a); this.lit.beam(x, t.y - t.height * (0.4 + smooth(p * 2)), t.y, w * 0.7, 0xfff2d0, 0.5 * a); }, t);
+    for (let i = 0; i < 12; i++) this.spawn({ x: x + rand(-12, 12) * s, y: t.y - rand(0, 14), vy: rand(-80, -35), life: rand(0.4, 0.9), size: pick([1, 1, 2]), wobble: 8 }, pick([0xffe2a0, 0xffc060, 0xfff6e0]));
+  }
+
   /** Peça central das habilidades supremas, preparada antes do impacto. */
   ultimate(fx: SkillFx, who: Caster, foes: Spot[], impact: number) {
     const pal = FX[fx], L = this.lens;
     L.dim(0.5, impact + 0.75);
-    if (!foes.length) { L.focus(who.x, 0.05); this.later(impact, () => { L.flash(pal[2], 0.2); L.jolt(2); this.shockwave(who.x, who.y, 90, pal, 6); }); return; }
+    if (!foes.length) { L.focus(who.x, 0.05); this.later(impact, () => { L.flash(pal[2], 0.25); L.jolt(4.5); L.stop(0.07); this.shockwave(who.x, who.y, 90, pal, 6); }); return; }
     const x = foes.reduce((a, t) => a + t.x, 0) / foes.length, y = Math.max(...foes.map((t) => t.y)), dir = who.facing;
     const wide = Math.max(34, ...foes.map((t) => Math.abs(t.x - x) + 26));
     L.focus(x, 0.06);
-    this.later(impact, () => { L.flash(LIGHT[fx], 0.55); L.jolt(5, dir * 3); this.light(x, y - 40, 170, LIGHT[fx], 0.8, 1); });
+    this.later(impact, () => { L.flash(LIGHT[fx], 0.55); L.jolt(8, dir * 3); L.stop(0.12); this.light(x, y - 40, 170, LIGHT[fx], 0.8, 1); });
     switch (fx) {
       case 'fire': {
         // Meteoro
@@ -819,6 +830,7 @@ export class Effects {
     this.later(0.3, () => {
       L.flash(pal[1], 0.6);
       L.jolt(9);
+      L.stop(0.13);
       this.light(x, cy, 230, pal[2], 1.1, 1);
       this.shockwave(x, y, 330, pal, 34);
       this.later(0.13, () => this.shockwave(x, y, 230, pal, 12));
@@ -955,14 +967,15 @@ export class Effects {
     L.dim(0.6, 1.6);
     L.focus(x, 0.08);
     L.flash(0xffffff, 0.5);
-    L.jolt(4);
+    L.jolt(7);
+    L.stop(0.15);
     const rays = Array.from({ length: 11 }, () => [rand(0, TAU), rand(0.05, 0.15), rand(0, 0.35)]);
     this.act(1.25, (p) => { for (const [a, w, wait] of rays) { const q = smooth((p - wait) * 3), l = 190 * q, k = (1 - smooth((p - 0.6) * 2.5)); this.lit.tri(x, cy, x + Math.cos(a - w) * l, cy + Math.sin(a - w) * l, x + Math.cos(a + w) * l, cy + Math.sin(a + w) * l, pal[1], 0.9 * k, 0); } this.lit.glow(x, cy, 26 * smooth(p * 3) * (1 - p), pal[0], 1); });
     this.light(x, cy, 190, pal[2], 1.4, 0.45);
     for (let i = 0; i < 6; i++) this.later(0.06 + i * 0.13, () => { this.puffs(x + rand(-26, 26), cy + rand(-34, 34), 13, 6, pal, 0.45, 6); L.jolt(2.4); });
     this.later(DOWNFALL, () => {
       L.flash(pal[1], 0.45);
-      L.jolt(8);
+      L.jolt(10);
       this.ring(x, cy, 8, 170, pal[1], 0.6, 0.95, 8);
       this.shockwave(x, y, 260, pal, 28);
       this.puffs(x, cy + 14, 30, 14, pal, 0.5, 22);

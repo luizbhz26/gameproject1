@@ -6,7 +6,7 @@ import { portraitScene } from './art/scenery';
 import type { SfxName } from './audio/samples';
 import { Sound } from './audio/sound';
 import type { ThemeId } from './audio/score';
-import { openMixer, readQuality, speaker } from './mixer';
+import { openMixer, readFeel, readQuality, speaker } from './mixer';
 import { DANGERS, openCodex } from './codex';
 import { HEROES, HERO_IDS, MAX_PARTY, STAGES_PER_ZONE, type HeroId } from './data';
 import {
@@ -94,7 +94,7 @@ function note(title: string, text: string, actions: [string, (() => void) | null
 
 // ---------- Fichas dos heróis ----------
 
-interface Card { root: HTMLElement; portrait: string; set: (name: string, text: string) => void; level: HTMLButtonElement; talents: HTMLButtonElement; slots: HTMLButtonElement[]; party: HTMLButtonElement }
+interface Card { root: HTMLElement; portrait: string; shown?: number; set: (name: string, text: string) => void; level: HTMLButtonElement; talents: HTMLButtonElement; slots: HTMLButtonElement[]; party: HTMLButtonElement }
 
 function makeCard(id: HeroId): Card {
   const root = document.createElement('article');
@@ -137,6 +137,17 @@ function refreshPortrait(card: Card, id: HeroId) {
   drawPortrait(card.root.querySelector('canvas')!, heroLook(game.save, id), portraitScene(id));
 }
 
+/** A ficha acende e o número salta: a compra aparece onde o dedo está. */
+function celebrate(card: Card, id: HeroId, level: number) {
+  const before = card.shown;
+  card.shown = level;
+  if (before === undefined || level <= before || document.hidden) return;
+  stage?.levelUp(id, level);
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  card.root.animate([{ borderColor: '#ffe2a0', backgroundColor: '#3a2c20' }, {}], { duration: 500, easing: 'ease-out' });
+  card.root.querySelector('[data-f=level]')!.animate([{ color: '#fff6dc', transform: still ? 'none' : 'scale(1.4)' }, {}], { duration: 380, easing: 'cubic-bezier(.3, 1.6, .5, 1)' });
+}
+
 function setText(el: HTMLElement, text: string) { if (el.textContent !== text) el.textContent = text; }
 
 let drawMini: (() => void) | undefined;
@@ -170,8 +181,9 @@ function refresh() {
     card.set('level', locked ? '' : `Nível ${level}`);
     card.set('class', locked ? `Alcance a fase ${def.unlockStage} para encontrar.` : className(id, save.talents[id]));
     card.root.querySelector<HTMLButtonElement>('.face')!.disabled = locked;
-    if (locked) { card.set('stats', ''); continue; }
+    if (locked) { card.set('stats', ''); card.shown = undefined; continue; }
     drawSlots(card, id);
+    celebrate(card, id, level);
     const { hp, atk } = heroStats(save, id);
     card.set('stats', `Vida ${compact(hp)} · Ataque ${compact(atk)}`);
     const { count, cost } = purchase(id);
@@ -229,6 +241,11 @@ function setMood() {
 
 /** O som de cada botão; os que não estão aqui dão só um toque seco. */
 const CLICKS: Record<string, SfxName> = { learn: 'learn', respec: 'salvage', 'g-on': 'wear', 'g-off': 'wear', 'g-best': 'wear', 'g-plus': 'forge', 'g-break': 'salvage' };
+/** Segurar Enter repete o clique. Só vale para subir de nível; no resto pularia confirmações. */
+document.addEventListener('keydown', (e) => {
+  const b = (e.target as Element).closest?.('button');
+  if (e.repeat && e.key === 'Enter' && b && !b.classList.contains('level')) e.preventDefault();
+}, true);
 document.addEventListener('click', (e) => {
   const b = (e.target as Element).closest?.('button');
   if (!b) return;
@@ -334,7 +351,7 @@ function offerOrders() {
   const decide = (on: boolean) => () => { setAllOrders(game, on); save(); refresh(); };
   note('O grupo pode se virar sozinho', `Com as ordens ligadas, ele sobe níveis com as cinzas que junta, repete o último chefe vencido e tenta avançar de novo ${RETRY_SECONDS / 60} minutos depois de cair. Dá para mudar cada uma abaixo da cena.`, [
     ['Eu comando', decide(false)], ['Ligar as ordens', decide(true)],
-  ]);
+  ], { onClose: () => { if (!game.save.orders && !halted) decide(false)(); } }); // Esc também é resposta
 }
 
 // ---------- Progresso ----------
@@ -353,6 +370,7 @@ function replaceGame(next: Save) {
   shownBattle = shownPhase = null;
   bellRung = next.maxStage >= REBIRTH_STAGE;
   trip = null;
+  for (const id of HERO_IDS) cards[id].shown = undefined;
   pendingTime = 0;
   last = Date.now();
 }
@@ -424,6 +442,7 @@ function askRebirth() {
       bannerBusy = false;
       sound.play({ name: 'rebirth' });
       const dawn = $('dawn');
+      dawn.style.filter = `opacity(${readFeel().flash})`;
       dawn.className = '';
       void dawn.offsetWidth;
       dawn.className = 'show';
@@ -441,7 +460,7 @@ const visitShrine = () => openShrine(game, () => { save(); refresh(); }, askRebi
 $('open-shrine').onclick = visitShrine;
 const drawSpeaker = () => { $('open-sound').innerHTML = speaker(sound.mix.on); };
 drawSpeaker();
-$('open-sound').onclick = () => openMixer(sound, drawSpeaker, (q) => stage?.setQuality(q));
+$('open-sound').onclick = () => openMixer(sound, drawSpeaker, (q) => stage?.setQuality(q), (f) => stage?.setFeel(f));
 $('open-codex').onclick = () => openCodex(game);
 $('step').onclick = () => openStages(game, () => { save(); refresh(); });
 $('push').onclick = () => { setPushing(game, !game.save.pushing); refresh(); };
@@ -518,7 +537,7 @@ addEventListener('pagehide', save);
 document.addEventListener('visibilitychange', () => { if (document.hidden) { save(); startTrip(); } else { step(); tellTrip(); } });
 
 const fonts = import.meta.env.MODE === 'desktop' ? import('./fonts') : Promise.resolve();
-fonts.then(() => Stage.create($('stage'), game)).then((s) => { stage = s; if (MINI) s.setMini(); s.rest(resting || halted); s.onCue = sound.play; s.setQuality(readQuality()); }, (error) => {
+fonts.then(() => Stage.create($('stage'), game)).then((s) => { stage = s; if (MINI) s.setMini(); s.rest(resting || halted); s.onCue = sound.play; s.setQuality(readQuality()); s.setFeel(readFeel()); }, (error) => {
   console.error(error);
   banner('Sem imagem', 'Este navegador não oferece WebGL. O grupo segue lutando mesmo assim.');
 });

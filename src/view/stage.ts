@@ -7,7 +7,7 @@ import { heroLook, itemColor, lookKey } from '../art/dress';
 import { vary } from '../art/variants';
 import { Figure, REST, isRanged, lookFor, type Look, type Pose } from '../art/figures';
 import { mix } from '../art/pix';
-import { BALANCE, ELITES, STATUS, type Scenery, type SkillFx, type StatusKind, type Trigger } from '../data';
+import { BALANCE, ELITES, STATUS, type HeroId, type Scenery, type SkillFx, type StatusKind, type Trigger } from '../data';
 import { zoneOf, type Battle, type Game, type GameEvent, type Unit } from '../engine';
 import { castOf, hitOf, type SfxName } from '../audio/samples';
 import type { Cue } from '../audio/sound';
@@ -20,6 +20,8 @@ import { AuraFilter, Ink } from './ink';
 import { TEXT, installLetters, letters } from './letters';
 import { FigureLight, FinishFilter } from './light';
 import { FogFilter, RainFilter } from './shaders';
+import type { Feel } from '../mixer';
+import { FlashLimit, Shake } from './impact';
 import { WaterFilter } from './water';
 import { makeTextures, pixelTexture, type Textures } from './textures';
 
@@ -356,7 +358,10 @@ export class Stage {
   private scroll = 0;
   private march = 0;
   private zoom = 1.08;
-  private shake = 0;
+  private readonly shake = new Shake();
+  private readonly flashes = new FlashLimit();
+  /** Escolhas do jogador: 0 a 1. */
+  private feel: Feel = { shake: 1, flash: 1 };
   private kick = 0;
   private push = { x: VIEW_W / 2, amount: 0 };
   private dusk = { alpha: 0, goal: 0, left: 0 };
@@ -364,6 +369,9 @@ export class Stage {
   private fade = 1;
   private freeze = 0;
   private lastFreeze = 0;
+  /** Relógio de parede da cena, que não para no congelamento. */
+  private clock = 0;
+  private barsOn = false;
   /** Segundos restantes de câmera lenta. */
   private slow = 0;
   private veil = 1;
@@ -373,10 +381,11 @@ export class Stage {
   private readonly sun = { x: 0, y: 0 };
   private pointer = { x: 0, y: 0, tx: 0, ty: 0 };
   private readonly fx = new Effects({
-    jolt: (power, dx = 0) => { this.shake = Math.max(this.shake, power * 0.6); if (dx) this.kick = dx * 1.4; },
+    jolt: (power, dx = 0) => { this.shake.hit(power * 0.6); if (dx) this.kick = dx * 1.4; },
     dim: (alpha, seconds) => { this.dusk.goal = Math.max(this.dusk.left > 0 ? this.dusk.goal : 0, alpha); this.dusk.left = Math.max(this.dusk.left, seconds); },
-    flash: (color, alpha) => { this.glare.tint = color; this.glare.alpha = Math.max(this.glare.alpha, alpha * (this.calm ? 0.2 : 0.75)); },
-    focus: (x, amount) => { if (!this.calm) this.push = { x, amount: Math.max(this.push.amount, amount) }; },
+    stop: (seconds) => this.stop(seconds, true),
+    flash: (color, alpha) => { this.glare.tint = color; this.glare.alpha = Math.max(this.glare.alpha, this.flashes.allow(alpha * 0.75 * this.feel.flash, this.clock)); },
+    focus: (x, amount) => { this.push = { x, amount: Math.max(this.push.amount, amount) }; },
   }, this.calm);
 
   private constructor(private readonly app: Application, private readonly game: Game) {
@@ -396,6 +405,7 @@ export class Stage {
       this.pointer.tx = (e.clientX / innerWidth) * 2 - 1;
       this.pointer.ty = clamp(e.clientY / innerHeight) * 2 - 1;
     });
+    new ResizeObserver(([e]) => { if (e.contentRect.width) this.shownWidth = e.contentRect.width; }).observe(app.canvas);
     app.ticker.add((ticker) => this.update(Math.min(0.25, ticker.elapsedMS / 1000)));
   }
 
@@ -537,11 +547,6 @@ export class Stage {
 
     const target = this.battle?.phase === 'fight' ? 1.09 : 1.05;
     this.zoom += (target - this.zoom) * Math.min(1, dt * 1.6);
-    const quake = this.calm ? 0 : this.shake;
-    this.shake = Math.max(0, this.shake - dt * 14);
-    this.camera.pivot.set(VIEW_W / 2, GROUND_Y);
-    this.camera.scale.set(this.zoom);
-    this.camera.position.set(VIEW_W / 2 + snap(rand(-quake, quake)), GROUND_Y + 1 + snap(rand(-quake, quake) * 0.6));
   }
 
   /** Com água na cena os reflexos passam por ela; sem água, ou no modo leve, são só um espelho fraco no chão. */
@@ -587,15 +592,27 @@ export class Stage {
     this.app.renderer.render({ container: this.mirrors, target: water.figures, clear: true, clearColor: [0, 0, 0, 0] });
   }
 
-  /** Empurrões da ação somados à câmera do cenário. */
-  private leanCamera(dt: number) {
-    const { camera, push } = this;
-    push.amount *= Math.max(0, 1 - dt * 1.9);
-    this.kick *= Math.max(0, 1 - dt * 11);
-    if (this.calm) return;
-    const k = push.amount;
+  /** Única dona da câmera: aproximação, tremor e empurrões, em tempo real. */
+  private aim(real: number) {
+    const { camera, push, shake, feel } = this;
+    push.amount *= Math.max(0, 1 - real * 1.9);
+    this.kick *= Math.max(0, 1 - real * 11);
+    shake.update(real, feel.shake);
+    const k = push.amount * feel.shake;
+    camera.pivot.set(VIEW_W / 2, GROUND_Y);
     camera.scale.set(this.zoom * (1 + k));
-    camera.x += snap(-(push.x - VIEW_W / 2) * k * 1.1 + this.kick);
+    camera.position.set(VIEW_W / 2 + snap(shake.x - (push.x - VIEW_W / 2) * k * 1.1 + this.kick * feel.shake), GROUND_Y + 1 + snap(shake.y));
+  }
+
+  setFeel(feel: Feel) { this.feel = feel; this.ambience.flare = feel.flash; }
+
+  /** O herói subiu de nível: coluna de luz, anel e o número novo sobre a cabeça. */
+  levelUp(id: HeroId, level: number) {
+    const a = this.actors.find((o) => o.unit.hero === id), { fx } = this;
+    if (!a || a.fallen) return;
+    fx.ascend(a);
+    a.hit = Math.max(a.hit, 0.6);
+    this.say(`Nível ${level}`, a.x, this.above(a) - 4, 0xffe2a0, 27, { key: `level${id}`, rise: 12, life: 1.2 });
   }
 
   private toScreen(x: number, y: number): [number, number] {
@@ -640,7 +657,8 @@ export class Stage {
   // ---------- Textos ----------
 
   /** Em telas estreitas o quadro encolhe, então as letras crescem. */
-  private get type() { return innerWidth < 680 ? 1.55 : 1; }
+  private get type() { return this.shownWidth < 680 ? 1.55 : 1; }
+  private shownWidth = innerWidth;
 
   /** Escreve na cena. Com a mesma `key` e `amount`, golpes seguidos somam num só número. */
   private say(text: string, x: number, y: number, color: number, size: number, opt: { key?: string; amount?: number; rise?: number; life?: number; merge?: number } = {}) {
@@ -760,8 +778,8 @@ export class Stage {
       this.cue(actor.blow, target.x, force, rate);
       fx.hit(actor.blow, ...at(), dir, actor.palette, Math.max(actor.size, target.size * 0.9));
       if (target.look.armor === 'flesh' || target.look.kind === 'beast' || target.unit.hero) fx.bleed(...at(), target.y, dir, 5);
-      if (actor.leaping) { fx.thud(actor.x + dir * 14, actor.y, actor.size); this.splash(actor.x + dir * 14, actor.y, actor.size); this.shake = Math.max(this.shake, boss ? 4 : 1); if (boss) { this.cue('quake', actor.x, 0.8); fx.decal('crack', target.x, target.y, 0.9, 6, 0.7); } }
-      if (actor.unit.boss) this.shake = Math.max(this.shake, 2.4);
+      if (actor.leaping) { fx.thud(actor.x + dir * 14, actor.y, actor.size); this.splash(actor.x + dir * 14, actor.y, actor.size); this.shake.hit(boss ? 4 : 1); if (boss) { this.cue('quake', actor.x, 0.8); fx.decal('crack', target.x, target.y, 0.9, 6, 0.7); } }
+      if (actor.unit.boss) this.shake.hit(2.4);
     });
   }
 
@@ -848,17 +866,17 @@ export class Stage {
         fx.hit(from && !from.ranged ? from.blow : 'pierce', target.x, target.y - target.height * 0.52, -target.facing, FX.holy, target.size, true);
         this.cue('crit', target.x, hero ? 0.4 : 0.55);
         this.stop(0.05);
-        this.shake = Math.max(this.shake, 1.6);
+        this.shake.hit(1.6);
         this.kick = -target.facing * 2;
       }
       if (hero) this.pain = Math.min(0.7, this.pain + (e.amount / unit.maxHp) * 1.5);
     });
   }
 
-  /** Congela a cena por um instante, sem deixar que golpes seguidos a travem. */
-  private stop(seconds: number) {
-    if (this.calm || this.time - this.lastFreeze < 0.45) return;
-    this.lastFreeze = this.time;
+  /** Congela a cena por um instante. Paradas sobrepostas ficam com a maior; os críticos ainda esperam um respiro entre uma e outra. */
+  private stop(seconds: number, grand = false) {
+    if (this.calm || this.clock - this.lastFreeze < (grand ? 0.3 : 0.5)) { if (grand && this.freeze > 0) this.freeze = Math.max(this.freeze, seconds); return; }
+    this.lastFreeze = this.clock;
     this.freeze = seconds;
   }
 
@@ -897,7 +915,7 @@ export class Stage {
     if (over) { if (!this.arrived) { this.arrived = true; this.cue('arrive', boss.x); fx.arrive(boss, pal); } return stand.dx; }
     if (t < act.land) {
       fx.omen(act.kind, boss, pal, dt);
-      if (Math.floor(t / 0.42) !== Math.floor(before / 0.42) && act.kind !== 'descent') { this.shake = Math.max(this.shake, 1.6); this.cue('quake', VIEW_W, 0.7); }
+      if (Math.floor(t / 0.42) !== Math.floor(before / 0.42) && act.kind !== 'descent') { this.shake.hit(1.6); this.cue('quake', VIEW_W, 0.7); }
     }
     const passed = (at: number) => before < at && t >= at;
     if (passed(act.land)) {
@@ -993,7 +1011,15 @@ export class Stage {
 
   private update(real: number) {
     this.sync();
-    if (this.freeze > 0) { this.freeze -= real; return; }
+    this.clock += real;
+    const frame = real;
+    if (this.freeze > 0) {
+      // Os corpos param; câmera, clarão e números seguem, senão o golpe parece um engasgo.
+      const held = Math.min(this.freeze, real);
+      this.freeze -= held;
+      real -= held;
+      if (real < 1e-4) { this.aim(held); this.dimGlare(held); this.drawBars(this.barsOn); this.moveTexts(held); return; }
+    }
     let dt = real;
     if (this.slow > 0) { this.slow -= real; dt *= 0.32; }
     this.time += dt;
@@ -1013,7 +1039,7 @@ export class Stage {
     this.veil += ((ahead > 25 ? 1 : 0) - this.veil) * Math.min(1, dt * 4);
 
     this.moveScene(dt, moved);
-    this.leanCamera(real);
+    this.aim(frame);
     if (Math.random() < dt * 14) this.ambient();
     fx.update(dt, moved);
 
@@ -1053,9 +1079,9 @@ export class Stage {
 
     this.flowWater(dt, moved, pace);
     this.shine();
-    this.measure(real);
+    this.measure(frame);
     fx.flush(this.app.renderer);
-    this.drawBars(ahead < 60);
+    this.drawBars(this.barsOn = ahead < 60);
     this.moveTexts(dt);
 
     const { dusk } = this;
@@ -1063,13 +1089,17 @@ export class Stage {
     dusk.alpha += ((dusk.left > 0 ? dusk.goal : rage * 0.24) - dusk.alpha) * Math.min(1, real * (dusk.left > 0 ? 9 : 3));
     this.shade.alpha = dusk.alpha;
     this.shade.visible = dusk.alpha > 0.01;
-    this.glare.alpha = Math.max(0, this.glare.alpha - real * 3.4);
-    this.glare.visible = this.glare.alpha > 0.01;
+    this.dimGlare(frame);
 
     const fading = battle.phase === 'defeat' && battle.time > 1.5;
     this.fade = clamp(this.fade + dt * (fading ? 1.8 : -1.1));
     this.pain = Math.max(0, this.pain - dt * 0.9);
     Object.assign(this.grade.u, { uTime: this.time % 1000, uHeat: this.calm ? 0 : this.scene.heat, uPain: this.pain, uFade: this.fade });
+  }
+
+  private dimGlare(real: number) {
+    this.glare.alpha = Math.max(0, this.glare.alpha - real * 3.4);
+    this.glare.visible = this.glare.alpha > 0.01;
   }
 
   /** Entrega às lentes onde estão o astro, as magias e as armas acesas neste quadro. */
@@ -1134,11 +1164,12 @@ export class Stage {
       this.farewell(a);
       return;
     }
+    if (a.unit.side === 'hero') { this.stop(0.08, true); this.shake.hit(2.4); }
     this.cue('ash', a.x, a.unit.side === 'hero' ? 0.85 : 0.6, a.unit.side === 'hero' ? 0.8 : 1);
     fx.burst(a.x, a.y - a.height * 0.55, 8, [a.look.glow, 0xffffff], 60, { gravity: -30, life: 0.8 });
     if (!a.spirit) fx.later(0.34, () => { fx.thud(a.x, a.y, a.size * 0.8); this.splash(a.x, a.y, 1.1 * a.size); fx.decal('ash', a.x, a.y + 1, 0.75 * a.size, 7, 0.7); });
     fx.light(a.x, a.y - a.height * 0.5, 50, a.look.glow, 0.5, 0.5);
-    if (a.unit.elite) { fx.ring(a.x, a.y, 5, 60, ELITES[a.unit.elite].color, 0.5, 0.3, 5); this.shake = Math.max(this.shake, 2); }
+    if (a.unit.elite) { fx.ring(a.x, a.y, 5, 60, ELITES[a.unit.elite].color, 0.5, 0.3, 5); this.shake.hit(2); }
   }
 
   /** O que cada chefe deixa ao morrer. */
@@ -1146,7 +1177,7 @@ export class Stage {
     const { fx } = this, { x, y } = a;
     if (a.unit.sprite === 'bossWitch') fx.later(0.3, () => fx.landing('mire', a, paletteOf(a.look.glow)));
     if (a.unit.sprite === 'bossSeraph') for (let i = 0; i < 46; i++) fx.later(rand(0, DOWNFALL), () => fx.spawn({ x: x + rand(-70, 70), y: y - rand(60, 170), vx: rand(-14, 8), vy: rand(12, 30), floor: y + rand(0, 8), life: rand(1.6, 3.2), size: pick([1, 2, 2]), wobble: 26 }, pick([0xf4f6ff, 0xc8d8f4, 0x8aa4d8]), false));
-    if (a.unit.sprite === 'bossDemon') fx.later(DOWNFALL * 0.9, () => { fx.decal('scorch', x, y, 1.9, 12, 0.95); this.shake = Math.max(this.shake, 6); });
+    if (a.unit.sprite === 'bossDemon') fx.later(DOWNFALL * 0.9, () => { fx.decal('scorch', x, y, 1.9, 12, 0.95); this.shake.hit(6); });
     if (a.unit.sprite === 'bossKing') fx.later(DOWNFALL * 0.5, () => { this.cue('heavy', x, 0.9, 0.6); fx.decal('crack', x - 30, y, 1, 12, 0.9); });
     if (a.unit.sprite === 'bossFrost') fx.later(DOWNFALL * 0.9, () => { this.cue('hitFrost', x, 1, 0.6); fx.landing('blizzard', a, FX.frost); });
     // Os rostos roubados se soltam e sobem
