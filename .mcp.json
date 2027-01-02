@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "freellmapi": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "freellmapi@0.10.0",
+        "mcp"
+      ]
+    }
+  }
+}
