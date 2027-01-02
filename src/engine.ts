@@ -1,6 +1,6 @@
 // Simulação pura: não conhece DOM, PixiJS nem relógio. Quem chama informa o tempo decorrido.
 import {
-  ASCENSION_LEVEL, BALANCE, BASE_MODS, ELITES, ENEMIES, HEROES, HERO_IDS, MAX_PARTY, OATH_LEVEL, STAGES_PER_ZONE, STATUS, ZONES, talentPoints,
+  ASCENSION_LEVEL, BALANCE, BASE_MODS, ELITES, ENEMIES, HEROES, HERO_IDS, MAX_PARTY, OATH_LEVEL, STAGES_PER_ZONE, STATUS, ULTIMATE, ZONES, talentPoints,
   type Effect, type EliteId, type EnemyId, type HeroId, type Mods, type Path, type Skill, type StatusKind, type TalentNode, type Target, type Trigger, type TriggerOn, type ZoneDef,
 } from './data';
 import {
@@ -270,9 +270,9 @@ export const eliteChance = (stage: number) =>
 
 function makeEnemies(stage: number, rng: () => number): Unit[] {
   const { zone, cycle, step } = zoneOf(stage);
-  const scale = enemyPower(stage);
+  const scale = enemyPower(stage), { more, by } = BALANCE.enemyToughness, flesh = scale * (1 + more * Math.min(1, (stage - 1) / by));
   const make = (sprite: string, name: string, hp: number, atk: number, interval: number, skills: Skill[], triggers: Trigger[], boss: boolean, i: number): Unit => ({
-    uid: nextUid++, side: 'enemy', sprite, name, boss, hp: hp * scale, maxHp: hp * scale, atk: atk * scale,
+    uid: nextUid++, side: 'enemy', sprite, name, boss, hp: hp * flesh, maxHp: hp * flesh, atk: atk * scale,
     mods: { ...BASE_MODS }, interval, threat: 1, shield: 0,
     // Escalonado para os inimigos não baterem todos juntos.
     attackIn: interval * (0.6 + i * 0.15), skills: readySkills(skills), statuses: [], triggers: freshTriggers(triggers),
@@ -302,11 +302,24 @@ function makeEnemies(stage: number, rng: () => number): Unit[] {
   return units;
 }
 
+/** As recargas seguem de uma luta para a outra, e correm na marcha. Contra um chefe, o grupo guarda as supremas para os primeiros segundos. */
+function carryOver(hero: Unit, before: Unit | undefined, rested: number, boss: boolean): Unit {
+  let held = 0;
+  hero.skills.forEach((slot, i) => {
+    const old = before?.skills.find((s) => s.skill === slot.skill);
+    if (old) slot.ready = Math.max(i * 0.3, old.ready - rested);
+    if (boss && slot.skill.cooldown >= ULTIMATE) slot.ready = Math.min(slot.ready, 2.5 + 2 * held++);
+  });
+  return hero;
+}
+
 function startBattle(game: Game): void {
-  const { save } = game;
+  const { save, battle } = game;
+  // Quem cai recomeça do zero.
+  const before = battle.phase === 'defeat' ? [] : battle.heroes, boss = isBossStage(save.stage);
   game.battle = {
     // Quem mais atrai golpes vai na frente.
-    heroes: [...save.party].sort((a, b) => HEROES[b].threat - HEROES[a].threat).map((id) => makeHero(save, id)),
+    heroes: [...save.party].sort((a, b) => HEROES[b].threat - HEROES[a].threat).map((id) => carryOver(makeHero(save, id), before.find((u) => u.hero === id), BALANCE.marchSeconds, boss)),
     enemies: makeEnemies(save.stage, game.rng),
     phase: 'march',
     time: 0,

@@ -7,7 +7,7 @@ import { heroLook, itemColor, lookKey } from '../art/dress';
 import { vary } from '../art/variants';
 import { Figure, REST, isRanged, lookFor, type Look, type Pose } from '../art/figures';
 import { mix } from '../art/pix';
-import { BALANCE, ELITES, STATUS, type HeroId, type Scenery, type SkillFx, type StatusKind, type Trigger } from '../data';
+import { BALANCE, ELITES, STATUS, ULTIMATE, type HeroId, type Scenery, type SkillFx, type StatusKind, type Trigger } from '../data';
 import { zoneOf, type Battle, type Game, type GameEvent, type Unit } from '../engine';
 import { castOf, hitOf, type SfxName } from '../audio/samples';
 import type { Cue } from '../audio/sound';
@@ -32,8 +32,6 @@ const BOSS_SLOT: [number, number] = [338, 30];
 const MARCH = 230;
 const ATTACK_TIME = 0.66;
 const CAST_TIME = 0.8;
-/** A partir desta recarga, a habilidade é tratada como suprema. */
-const ULTIMATE = 20;
 
 interface Floating {
   text: BitmapText; key: string; amount: number; x: number; y: number; vy: number; life: number; max: number; age: number; w: number; h: number;

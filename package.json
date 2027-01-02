@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run --dir tests",
+    "balance": "vite build --ssr dev/balance.ts --outDir node_modules/.balance --emptyOutDir --logLevel error && node node_modules/.balance/balance.js"
   },
   "devDependencies": {
     "@fontsource/alegreya-sans": "^6.0.2",
