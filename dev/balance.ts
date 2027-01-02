@@ -1,7 +1,8 @@
 // Simulador de equilíbrio: até que fase cada caminho leva o grupo, com os mesmos companheiros para todos.
 // npm run balance -- [nível ...]   Uma fase a mais vale uns 16% de força.
 import { HEROES, HERO_IDS, ULTIMATE, type HeroId, type PathId } from '../src/data';
-import { TICK, createGame, isBossStage, newSave, tick, type Save, type Talents } from '../src/engine';
+import { TICK, createGame, isBossStage, newSave, startTrial, tick, type Save, type Talents } from '../src/engine';
+import { TRIALS, TRIAL_STAGE, noSeals } from '../src/trials';
 
 export interface Build { id: HeroId; path: PathId; dogma: 0 | 1 }
 const seeded = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -79,7 +80,30 @@ export function worth(b: Build, level: number, rounds: number) {
   });
 }
 
-if (process.argv[2] === 'talento') {
+/** Grau que um grupo típico alcança em cada provação: devem ficar próximos. */
+export function trialRanks(level: number, rank: number, rounds: number): number[] {
+  return TRIALS.map((_, id) => {
+    let won = 0;
+    for (let n = 0; n < rounds; n++) for (let grade = 0; grade < 14; grade++) {
+      const builds = [...company(HERO_IDS[n % 6], n), { id: HERO_IDS[n % 6], path: (['a', 'b', 'c'] as const)[n % 3], dogma: (n % 2) as 0 | 1 }];
+      const save: Save = { ...newSave(), stage: TRIAL_STAGE, maxStage: TRIAL_STAGE, bestStage: TRIAL_STAGE, party: builds.map((b) => b.id), legacy: { blade: rank, flesh: rank }, seals: noSeals().map(() => grade) };
+      save.levels = Object.fromEntries(HERO_IDS.map((h) => [h, level]));
+      save.talents = Object.fromEntries(builds.map((b) => [b.id, spend(b, Math.floor(level / 2), level)]));
+      const game = createGame(save, seeded(n * 131 + grade));
+      startTrial(game, id);
+      // O mesmo poder em todos os graus: os selos do cenário não contam.
+      save.seals = noSeals();
+      while (game.battle.phase === 'march' || game.battle.phase === 'fight') tick(game);
+      if (game.battle.phase === 'victory') won++;
+    }
+    return won / rounds;
+  });
+}
+
+if (process.argv[2] === 'provacoes') {
+  const [level, rank, rounds] = process.argv.slice(3).map(Number);
+  trialRanks(level || 150, rank || 20, rounds || 30).forEach((r, i) => console.log(TRIALS[i].name.padEnd(20), r.toFixed(2)));
+} else if (process.argv[2] === 'talento') {
   const [id, path, dogma] = process.argv[3].split('.');
   console.log(process.argv[3], worth({ id: id as HeroId, path: path as PathId, dogma: Number(dogma) as 0 | 1 }, 60, 30).join(' · '));
 } else if (process.argv[1]?.includes('balance')) {

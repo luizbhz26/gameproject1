@@ -8,7 +8,7 @@ import { vary } from '../art/variants';
 import { Figure, REST, isRanged, lookFor, type Look, type Pose } from '../art/figures';
 import { mix } from '../art/pix';
 import { BALANCE, ELITES, STATUS, ULTIMATE, type HeroId, type Scenery, type SkillFx, type StatusKind, type Trigger } from '../data';
-import { zoneOf, type Battle, type Game, type GameEvent, type Unit } from '../engine';
+import { placeOf, type Battle, type Game, type GameEvent, type Unit } from '../engine';
 import { castOf, hitOf, type SfxName } from '../audio/samples';
 import type { Cue } from '../audio/sound';
 import { compact } from '../format';
@@ -944,7 +944,7 @@ export class Stage {
     this.impact.clear();
     this.announced.clear();
 
-    const { zone, cycle } = zoneOf(save.stage);
+    const { zone, cycle } = placeOf(this.game);
     if (`${zone.scenery}${cycle}` !== this.sceneId) {
       this.setScene(zone.scenery, cycle);
       this.fade = 1;

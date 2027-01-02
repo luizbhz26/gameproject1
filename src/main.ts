@@ -10,11 +10,15 @@ import { openMixer, readFeel, readQuality, speaker } from './mixer';
 import { DANGERS, openCodex } from './codex';
 import { HEROES, HERO_IDS, MAX_PARTY, STAGES_PER_ZONE, type HeroId } from './data';
 import {
-  RETRY_SECONDS, TICK, advance, changesSince, className, createGame, snapshot, heroStats, freePoints, levelCost, levelUp, maxAffordable, newSave, rebirth, setPushing, tick, toggleParty, zoneOf,
+  RETRY_SECONDS, TICK, leaveTrial, placeOf, advance, changesSince, className, createGame, snapshot, heroStats, freePoints, levelCost, levelUp, maxAffordable, newSave, rebirth, setPushing, tick, toggleParty, zoneOf,
   type Battle, type Game, type GameEvent, type Save, type Snapshot,
 } from './engine';
 import { describeMods } from './describe';
 import { compact, duration } from './format';
+import { FEATS } from './deeds';
+import { fallReport } from './fall';
+import { openJournal } from './journal';
+import { TRIALS, TRIAL_STAGE, trialSouls } from './trials';
 import { LEGENDARY, RARITIES, SLOTS, SLOT_NAMES, itemName } from './gear';
 import { REBIRTH_STAGE, soulsFor } from './legacy';
 import { activeBonds } from './lore';
@@ -202,13 +206,17 @@ function refresh() {
 
   drawMini?.();
   drawOrders();
-  const { zone, cycle, step } = zoneOf(save.stage);
-  setText($('zone'), zone.name + (cycle > 1 ? ` · ciclo ${cycle}` : ''));
-  setText($('step'), `Fase ${save.stage} · ${step === STAGES_PER_ZONE ? 'chefe' : `${step} de ${STAGES_PER_ZONE}`}`);
+  const { trial } = game.battle, { zone, cycle, step } = placeOf(game);
+  setText($('zone'), trial ? TRIALS[trial.id].name : zone.name + (cycle > 1 ? ` · ciclo ${cycle}` : ''));
+  $<HTMLButtonElement>('step').disabled = !!trial;
+  setText($('step'), trial ? `Provação, grau ${trial.rank}` : `Fase ${save.stage} · ${step === STAGES_PER_ZONE ? 'chefe' : `${step} de ${STAGES_PER_ZONE}`}`);
   const push = $('push');
   const wait = retryMinutes(game);
-  setText(push, save.pushing ? 'Parar e juntar cinzas' : wait ? `Avançar já (ou em ${wait} min)` : `Avançar à fase ${save.maxStage}`);
-  push.classList.toggle('go', !save.pushing);
+  setText(push, trial ? 'Desistir da provação' : save.pushing ? 'Parar e juntar cinzas' : wait ? `Avançar já (ou em ${wait} min)` : `Avançar à fase ${save.maxStage}`);
+  push.classList.toggle('go', !trial && !save.pushing);
+  // Fica à mão enquanto o grupo não volta a avançar.
+  const { fall } = game, told = fall && (save.fallen || fall.trial) ? (fall.trial ? `Por que o grupo caiu em <b>${TRIALS[fall.trial.id].name}</b>` : `Por que o grupo caiu na <b>fase ${fall.stage}</b>`) : '';
+  if ($('open-fall').dataset.v !== told) { $('open-fall').dataset.v = told; $('open-fall').innerHTML = told; $('open-fall').hidden = !told; }
 
   const boss = game.battle.enemies.find((e) => e.boss);
   $('boss').hidden = !boss || game.battle.phase === 'victory' || game.battle.phase === 'march';
@@ -228,11 +236,12 @@ let shownBattle: Battle | null = null;
 let shownPhase: Battle['phase'] | null = null;
 let shownZone = '';
 let bellRung = game.save.maxStage >= REBIRTH_STAGE;
+let trialsCalled = game.save.bestStage >= TRIAL_STAGE;
 let shownDanger: (typeof DANGERS)[number] | null = null;
 
 /** A música segue a zona, o chefe da vez e a fogueira do Legado. */
 function setMood() {
-  const { battle, save } = game, { zone, cycle } = zoneOf(save.stage);
+  const { battle } = game, { zone, cycle } = placeOf(game);
   const boss = (battle.phase === 'march' || battle.phase === 'fight') && battle.enemies.find((e) => e.boss);
   if ($<HTMLDialogElement>('shrine').open) { sound.setScene('fire', 'fire'); return; }
   // A cada ciclo, o mesmo tema desce um semitom.
@@ -259,13 +268,16 @@ function announce(events: GameEvent[]) {
   if (events.some((e) => e.type === 'unlock')) sound.play({ name: 'unlock' });
   for (const e of events) if (e.type === 'unlock') banner(HEROES[e.hero].name, `${HEROES[e.hero].className} oferece a própria lâmina.`);
     else if (e.type === 'loot' && e.item.rarity === LEGENDARY && !e.salvaged) legend = itemName(e.item);
+    else if (e.type === 'feat') banner(FEATS[e.feat].name, `Marco ${e.mark} de ${FEATS[e.feat].marks.length}: cinzas +2% para sempre.`);
   if (battle !== shownBattle) {
     shownBattle = battle;
-    const { zone } = zoneOf(game.save.stage);
-    if (zone.name !== shownZone) banner((shownZone = zone.name));
+    const { zone } = placeOf(game);
+    if (battle.trial) banner(TRIALS[battle.trial.id].name, TRIALS[battle.trial.id].rule);
+    else if (zone.name !== shownZone) banner((shownZone = zone.name));
     // Avisa uma única vez, ao pisar na fase pela primeira vez.
-    const danger = game.save.pushing && game.save.stage === game.save.bestStage && battle.phase === 'march' && DANGERS.find((d) => d.stage === game.save.stage);
+    const danger = !battle.trial && game.save.pushing && game.save.stage === game.save.bestStage && battle.phase === 'march' && DANGERS.find((d) => d.stage === game.save.stage);
     if (danger && danger !== shownDanger) { shownDanger = danger; banner(danger.title, danger.text); }
+    if (!trialsCalled && game.save.bestStage >= TRIAL_STAGE) { trialsCalled = true; banner('As provações se abrem', 'Os oito chefes esperam no Diário, cada um com uma regra nova.'); }
     if (game.save.stage === REBIRTH_STAGE && !bellRung) { bellRung = true; banner('O sino toca', 'O grupo já pode renascer e guardar o que aprendeu.'); }
   }
   if (battle.phase !== shownPhase) {
@@ -273,13 +285,14 @@ function announce(events: GameEvent[]) {
     if (battle.phase === 'defeat') sound.play({ name: 'defeat' });
     if (battle.phase === 'defeat') {
       const wait = retryMinutes(game);
-      banner('As cinzas te chamam', wait ? `O grupo recua e tenta de novo em ${RETRY_SECONDS / 60} minutos.` : 'O grupo recua. Fique mais forte e volte a avançar.', true);
+      banner('As cinzas te chamam', battle.trial ? 'A provação espera. Perder aqui não custa nada.' : wait ? `O grupo recua e tenta de novo em ${RETRY_SECONDS / 60} minutos.` : 'O grupo recua. Fique mais forte e volte a avançar.', true);
       if (!game.save.orders && !MINI) setTimeout(offerOrders, 2800);
     }
     const boss = battle.phase === 'victory' && battle.enemies[0].boss;
     if (boss) setTimeout(() => sound.play({ name: 'triumph', gain: 0.8 }), 1500);
+    if (boss && battle.trial) banner('Selo conquistado', `${TRIALS[battle.trial.id].name}, grau ${battle.trial.rank}: ${trialSouls(battle.trial.rank)} almas.`);
     if (legend) banner(legend, boss ? `${battle.enemies[0].name} tombou e deixou um item lendário.` : 'Um item lendário caiu.');
-    else if (boss) banner('Horror silenciado', `${battle.enemies[0].name} tombou.`);
+    else if (boss && !battle.trial) banner('Horror silenciado', `${battle.enemies[0].name} tombou.`);
   }
 }
 
@@ -341,8 +354,15 @@ function tellTrip() {
   note('Enquanto você descansava', lines.join('<br>'), [
     ...(state.fallen && !wait ? [['Avançar de novo', () => { setPushing(game, true); refresh(); }] as [string, () => void]] : []),
     ...(state.fallen && !state.orders ? [['Ligar as ordens do grupo', () => { setAllOrders(game, true); save(); refresh(); }] as [string, () => void]] : []),
+    ...(state.fallen && game.fall ? [['Ver por que caiu', () => showFall()] as [string, () => void]] : []),
     ['Seguir viagem', () => {}],
   ], { kind: 'trip', onClose: () => { trip = null; } });
+}
+
+function showFall() {
+  if (!game.fall) return;
+  const { title, html } = fallReport(game, game.fall);
+  note(title, html, [['Entendi', null]], { kind: 'fall' });
 }
 
 /** Na primeira derrota, uma vez só: oferece as ordens. */
@@ -365,10 +385,11 @@ function save() {
 /** Troca a partida inteira, sem recarregar a página. */
 function replaceGame(next: Save) {
   const fresh = createGame(next);
-  Object.assign(game, { save: fresh.save, battle: fresh.battle, events: [], rest: 0, spent: 0 });
+  Object.assign(game, { save: fresh.save, battle: fresh.battle, fall: undefined, events: [], rest: 0, spent: 0 });
   shownZone = '';
   shownBattle = shownPhase = null;
   bellRung = next.maxStage >= REBIRTH_STAGE;
+  trialsCalled = next.bestStage >= TRIAL_STAGE;
   trip = null;
   for (const id of HERO_IDS) cards[id].shown = undefined;
   pendingTime = 0;
@@ -458,12 +479,14 @@ function askRebirth() {
 const visitShrine = () => openShrine(game, () => { save(); refresh(); }, askRebirth);
 
 $('open-shrine').onclick = visitShrine;
+$('open-fall').onclick = showFall;
+$('open-journal').onclick = () => openJournal(game, () => { save(); refresh(); });
 const drawSpeaker = () => { $('open-sound').innerHTML = speaker(sound.mix.on); };
 drawSpeaker();
 $('open-sound').onclick = () => openMixer(sound, drawSpeaker, (q) => stage?.setQuality(q), (f) => stage?.setFeel(f));
 $('open-codex').onclick = () => openCodex(game);
 $('step').onclick = () => openStages(game, () => { save(); refresh(); });
-$('push').onclick = () => { setPushing(game, !game.save.pushing); refresh(); };
+$('push').onclick = () => { if (game.battle.trial) leaveTrial(game); else setPushing(game, !game.save.pushing); refresh(); };
 $('reset').onclick = () => note('Recomeçar do zero?', 'Todos os níveis, talentos, equipamentos, cinzas e o Legado serão apagados. Uma cópia fica em "Cópias de segurança".', [
   ['Manter progresso', null],
   ['Apagar tudo', () => {

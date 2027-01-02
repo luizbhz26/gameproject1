@@ -8,6 +8,8 @@ import {
 } from './gear';
 import { REBIRTH_STAGE, attackBonus, dropBonus, extraPoints, goldBonus, healthBonus, LEGACY, legacyCost, offlineHours, soulsFor, startLevel, upgradeDiscount, type Legacy, type LegacyId } from './legacy';
 import { activeBonds } from './lore';
+import { FEATS, FEAT_IDS, MARK_GOLD, PAGE_POWER, emptyTally, fullPages, markCount, marksMet, pieceKey, type FeatId, type Feats, type Tally } from './deeds';
+import { SEAL_POWER, TRIALS, TRIAL_STAGE, noSeals, sealCount, trialSouls, trialStage, type Seals } from './trials';
 
 export const TICK = 0.1;
 
@@ -56,6 +58,12 @@ export interface Save {
   souls: number;
   legacy: Legacy;
   rebirths: number;
+  /** Graus vencidos em cada provação. */
+  seals: Seals;
+  tally: Tally;
+  feats: Feats;
+  /** Peças lendárias e de conjunto já encontradas alguma vez. */
+  found: string[];
   lastSeen: number;
 }
 
@@ -93,6 +101,8 @@ export type GameEvent =
   | { type: 'wrath'; uid: number }
   | { type: 'revive'; uid: number }
   | { type: 'loot'; item: Item; salvaged: boolean }
+  | { type: 'feat'; feat: FeatId; mark: number }
+  | { type: 'trial'; id: number; rank: number; won: boolean }
   | { type: 'unlock'; hero: HeroId };
 
 export interface Battle {
@@ -105,22 +115,38 @@ export interface Battle {
   procs: { unit: Unit; trigger: Trigger }[];
   /** Dentro de uma reação: golpes não disparam novas reações de golpe. */
   quiet: boolean;
+  /** Luta de provação: não mexe na jornada. */
+  trial?: { id: number; rank: number };
+  /** Por herói, o que fez e sofreu nesta luta. */
+  log: Map<number, Deeds>;
+}
+export interface Deeds { dealt: number; taken: number; mended: number; fell?: { at: number; by: string; dot?: StatusKind } }
+
+/** O retrato de uma derrota, para explicar o que faltou. */
+export interface Fall {
+  stage: number; trial?: { id: number; rank: number }; foes: string; boss: boolean; seconds: number; timeout: boolean;
+  /** Parte da vida inimiga que restou, de 0 a 1. */
+  left: number;
+  heroes: ({ id: HeroId; maxHp: number } & Deeds)[];
 }
 
-export interface Game { save: Save; battle: Battle; events: GameEvent[]; rng: () => number; /** Segundos desde a derrota. */ rest: number; /** Cinzas gastas pelas ordens desde que o jogo abriu. */ spent: number }
+export interface Game { /** A última derrota desde que o jogo abriu. */ fall?: Fall; save: Save; battle: Battle; events: GameEvent[]; rng: () => number; /** Segundos desde a derrota. */ rest: number; /** Cinzas gastas pelas ordens desde que o jogo abriu. */ spent: number }
 
 export function newSave(now = 0): Save {
   return {
     version: 1, gold: 0, stage: 1, maxStage: 1, pushing: true, fallen: false, orders: null,
     levels: { knight: 1, priestess: 1, pyromancer: 1 }, talents: {}, gear: {}, bag: [], shards: 0, autoSalvage: -1, nextItem: 1,
     party: ['knight', 'priestess', 'pyromancer'],
-    bestStage: 1, memories: {}, plan: {}, souls: 0, legacy: {}, rebirths: 0, lastSeen: now,
+    bestStage: 1, memories: {}, plan: {}, souls: 0, legacy: {}, rebirths: 0, seals: noSeals(), tally: emptyTally(), feats: {}, found: [], lastSeen: now,
   };
 }
 
 export function createGame(save: Save, rng: () => number = Math.random): Game {
-  const game: Game = { save, rng, events: [], rest: 0, spent: 0, battle: { heroes: [], enemies: [], phase: 'march', time: 0, procs: [], quiet: false } };
+  const game: Game = { save, rng, events: [], rest: 0, spent: 0, battle: { heroes: [], enemies: [], phase: 'march', time: 0, procs: [], quiet: false, log: new Map() } };
   unlockHeroes(game);
+  for (const item of [...save.bag, ...Object.values(save.gear).flatMap((g) => Object.values(g))]) discover(save, item);
+  // O que já foi feito antes de os feitos existirem entra sem alarde.
+  settleFeats(game, false);
   startBattle(game);
   return game;
 }
@@ -179,7 +205,7 @@ export function talentBlock(save: Save, id: HeroId, nodeId: string): string | nu
 }
 
 /** Atributos e habilidades finais de um herói. */
-export function deriveHero(id: HeroId, level: number, talents: Talents = {}, gear: Gear = {}, party: HeroId[] = [], legacy: Legacy = {}) {
+export function deriveHero(id: HeroId, level: number, talents: Talents = {}, gear: Gear = {}, party: HeroId[] = [], legacy: Legacy = {}, might = 1) {
   const def = HEROES[id];
   const mods = { ...BASE_MODS };
   if (party.includes(id)) for (const bond of activeBonds(party)) for (const [key, value] of Object.entries(bond.mods)) mods[key as keyof Mods] += value;
@@ -206,12 +232,15 @@ export function deriveHero(id: HeroId, level: number, talents: Talents = {}, gea
   }
   const scale = BALANCE.heroGrowth ** (level - 1);
   const bonus = gearBonus(gear);
-  return { hp: def.hp * healthBonus(legacy) * scale * (1 + mods.hp) * (1 + bonus.hp), atk: def.atk * attackBonus(legacy) * scale * (1 + mods.atk) * (1 + bonus.atk), mods, skills, triggers };
+  return { hp: def.hp * might * healthBonus(legacy) * scale * (1 + mods.hp) * (1 + bonus.hp), atk: def.atk * might * attackBonus(legacy) * scale * (1 + mods.atk) * (1 + bonus.atk), mods, skills, triggers };
 }
 
 /** Atributos de um herói com tudo o que o save lhe dá. */
 export const heroStats = (save: Save, id: HeroId) =>
-  deriveHero(id, save.levels[id] ?? 1, save.talents[id], save.gear[id], save.party, save.legacy);
+  deriveHero(id, save.levels[id] ?? 1, save.talents[id], save.gear[id], save.party, save.legacy, mightOf(save));
+/** Força permanente dos selos e das páginas completas da coleção. */
+export const mightOf = (save: Save) => 1 + sealCount(save.seals) * SEAL_POWER + fullPages(save.found) * PAGE_POWER;
+export const goldOf = (save: Save) => goldBonus(save.legacy) * (1 + markCount(save.feats) * MARK_GOLD);
 
 // ---------- Economia e fases ----------
 
@@ -234,6 +263,9 @@ export function zoneOf(stage: number): { zone: ZoneDef; cycle: number; step: num
   return { zone: ZONES[index % ZONES.length], cycle: Math.floor(index / ZONES.length) + 1, step: ((stage - 1) % STAGES_PER_ZONE) + 1 };
 }
 
+/** Onde a luta atual acontece: numa provação, é o lugar do chefe dela. */
+export const placeOf = ({ battle, save }: Game) => (battle.trial ? { zone: ZONES[battle.trial.id], cycle: 2, step: STAGES_PER_ZONE } : zoneOf(save.stage));
+
 const enemyCount = (stage: number) => 2 + ((stage - 1) % 3);
 
 export function stageGold(stage: number): number {
@@ -248,9 +280,16 @@ let nextUid = 1;
 const freshTriggers = (triggers: Trigger[]) => triggers.map((trigger) => ({ trigger, count: 0, spent: false }));
 const readySkills = (skills: Skill[]) => skills.map((skill, i) => ({ skill, ready: skill.cooldown * 0.5 + i }));
 
-function makeHero(save: Save, id: HeroId): Unit {
+/** Os atributos de um herói nesta luta, com a regra da provação. */
+function fightStats(save: Save, id: HeroId, trial?: Battle['trial']) {
+  const stats = heroStats(save, id);
+  if (trial) for (const [key, value] of Object.entries(TRIALS[trial.id].heroes ?? {})) stats.mods[key as keyof Mods] += value;
+  return stats;
+}
+
+function makeHero(save: Save, id: HeroId, trial?: Battle['trial']): Unit {
   const def = HEROES[id];
-  const { hp, atk, mods, skills, triggers } = heroStats(save, id);
+  const { hp, atk, mods, skills, triggers } = fightStats(save, id, trial);
   return {
     uid: nextUid++, side: 'hero', hero: id, sprite: id, name: def.name, boss: false, hp, maxHp: hp, atk, mods,
     interval: def.interval, threat: def.threat, shield: 0, attackIn: def.interval * 0.4, skills: readySkills(skills), statuses: [], triggers: freshTriggers(triggers),
@@ -268,8 +307,8 @@ export function enemyPower(stage: number): number {
 export const eliteChance = (stage: number) =>
   stage < BALANCE.eliteStage || isBossStage(stage) ? 0 : Math.min(0.6, 0.15 + (stage - BALANCE.eliteStage) * 0.008);
 
-function makeEnemies(stage: number, rng: () => number): Unit[] {
-  const { zone, cycle, step } = zoneOf(stage);
+function makeEnemies(stage: number, rng: () => number, trial?: Battle['trial']): Unit[] {
+  const { zone, cycle, step } = trial ? { zone: ZONES[trial.id], cycle: 2, step: STAGES_PER_ZONE } : zoneOf(stage);
   const scale = enemyPower(stage), { more, by } = BALANCE.enemyToughness, flesh = scale * (1 + more * Math.min(1, (stage - 1) / by));
   const make = (sprite: string, name: string, hp: number, atk: number, interval: number, skills: Skill[], triggers: Trigger[], boss: boolean, i: number): Unit => ({
     uid: nextUid++, side: 'enemy', sprite, name, boss, hp: hp * flesh, maxHp: hp * flesh, atk: atk * scale,
@@ -277,6 +316,12 @@ function makeEnemies(stage: number, rng: () => number): Unit[] {
     // Escalonado para os inimigos não baterem todos juntos.
     attackIn: interval * (0.6 + i * 0.15), skills: readySkills(skills), statuses: [], triggers: freshTriggers(triggers),
   });
+  if (trial) {
+    const { boss } = zone, rule = TRIALS[trial.id];
+    const unit = make(boss.sprite, boss.name, BALANCE.bossHp * rule.hp, BALANCE.bossAtk, boss.interval, [...boss.skills, boss.later], [boss.wrath, ...(rule.triggers ?? [])], true, 0);
+    for (const [key, value] of Object.entries(rule.boss ?? {})) unit.mods[key as keyof Mods] += value;
+    return [unit];
+  }
   if (isBossStage(stage)) {
     const { boss } = zone;
     return [make(boss.sprite, boss.name, BALANCE.bossHp, BALANCE.bossAtk, boss.interval, cycle > 1 ? [...boss.skills, boss.later] : boss.skills,
@@ -313,14 +358,16 @@ function carryOver(hero: Unit, before: Unit | undefined, rested: number, boss: b
   return hero;
 }
 
-function startBattle(game: Game): void {
+function startBattle(game: Game, trial?: Battle['trial']): void {
   const { save, battle } = game;
   // Quem cai recomeça do zero.
-  const before = battle.phase === 'defeat' ? [] : battle.heroes, boss = isBossStage(save.stage);
+  const before = battle.phase === 'defeat' ? [] : battle.heroes, boss = !!trial || isBossStage(save.stage);
   game.battle = {
     // Quem mais atrai golpes vai na frente.
-    heroes: [...save.party].sort((a, b) => HEROES[b].threat - HEROES[a].threat).map((id) => carryOver(makeHero(save, id), before.find((u) => u.hero === id), BALANCE.marchSeconds, boss)),
-    enemies: makeEnemies(save.stage, game.rng),
+    heroes: [...save.party].sort((a, b) => HEROES[b].threat - HEROES[a].threat).map((id) => carryOver(makeHero(save, id, trial), before.find((u) => u.hero === id), BALANCE.marchSeconds, boss)),
+    enemies: makeEnemies(trial ? trialStage(trial.rank) : save.stage, game.rng, trial),
+    trial,
+    log: new Map(),
     phase: 'march',
     time: 0,
     procs: [],
@@ -386,11 +433,21 @@ function runProcs(game: Game): void {
   battle.quiet = false;
 }
 
+function logOf({ battle: { log } }: Game, unit: Unit): Deeds {
+  let d = log.get(unit.uid);
+  if (!d) log.set(unit.uid, (d = { dealt: 0, taken: 0, mended: 0 }));
+  return d;
+}
+
 /** Fere e avisa quem reage a perda de vida e a mortes. */
-function wound(game: Game, target: Unit, amount: number, source?: Unit): void {
+function wound(game: Game, target: Unit, amount: number, source?: Unit, dot?: StatusKind): void {
   const before = hpRatio(target);
   if (before <= 0) return;
+  const { log, time } = game.battle, mine = target.side === 'hero' ? logOf(game, target) : null;
+  if (source?.side === 'hero' && !mine) logOf(game, source).dealt += Math.min(amount, target.hp + target.shield);
+  if (mine) mine.taken += amount;
   hurt(target, amount);
+  if (mine && target.hp <= 0) log.get(target.uid)!.fell = { at: time, by: source?.name ?? '', dot };
   const after = hpRatio(target);
   if (after > 0) {
     if (before >= 0.5 && after < 0.5) react(game, target, 'half');
@@ -413,7 +470,7 @@ function strike(game: Game, source: Unit, target: Unit, power: number): number {
   game.events.push({ type: 'damage', uid: target.uid, amount, crit, from: source.uid });
   react(game, target, 'struck');
   if (crit) react(game, source, 'crit');
-  if (source.mods.lifesteal) restore(game, source, amount * source.mods.lifesteal);
+  if (source.mods.lifesteal) restore(game, source, amount * source.mods.lifesteal, source);
   if (target.mods.thorns) {
     const back = amount * target.mods.thorns;
     wound(game, source, back, target);
@@ -422,10 +479,11 @@ function strike(game: Game, source: Unit, target: Unit, power: number): number {
   return amount;
 }
 
-function restore(game: Game, target: Unit, amount: number, announce = true): void {
+function restore(game: Game, target: Unit, amount: number, by?: Unit, announce = true): void {
   const healed = Math.min(amount, target.maxHp - target.hp);
   if (healed <= 0 || !isAlive(target)) return;
   target.hp += healed;
+  if (by?.side === 'hero') logOf(game, by).mended += healed;
   if (announce) game.events.push({ type: 'heal', uid: target.uid, amount: healed });
 }
 
@@ -485,15 +543,18 @@ function useSkill(game: Game, unit: Unit, skill: Skill, allies: Unit[], foes: Un
             const bonus = (effect.execute && hpRatio(target) < 0.35 ? effect.execute : 1)
               * (effect.vs && target.statuses.some((s) => s.kind === effect.vs!.status) ? 1 + effect.vs.bonus : 1);
             const dealt = strike(game, unit, target, effect.power * bonus * (1 + unit.mods.skill));
-            if (effect.drain) for (const ally of allies) restore(game, ally, (dealt * effect.drain) / allies.length);
+            if (effect.drain) for (const ally of allies) restore(game, ally, (dealt * effect.drain) / allies.length, unit);
           }
           break;
         case 'heal':
-          restore(game, target, unit.atk * effect.power * (1 + unit.mods.heal));
+          restore(game, target, unit.atk * effect.power * (1 + unit.mods.heal), unit);
           break;
-        case 'shield':
-          target.shield = Math.max(target.shield, unit.maxHp * effect.power * (1 + unit.mods.heal));
+        case 'shield': {
+          const shield = Math.max(target.shield, unit.maxHp * effect.power * (1 + unit.mods.heal));
+          if (unit.side === 'hero') logOf(game, unit).mended += shield - target.shield;
+          target.shield = shield;
           break;
+        }
         case 'status':
           if (isAlive(target)) applyStatus(unit, target, effect);
           break;
@@ -514,16 +575,16 @@ function updateStatuses(game: Game, unit: Unit): void {
     s.left -= TICK;
     // Efeitos contínuos agem uma vez por segundo.
     if (Math.floor(before + 1e-6) === Math.floor(s.left + 1e-6)) continue;
-    if (s.kind === 'regen') restore(game, unit, s.value);
+    const { battle } = game, source = [...battle.heroes, ...battle.enemies].find((u) => u.uid === s.source);
+    if (s.kind === 'regen') restore(game, unit, s.value, source);
     else if (!STATUS[s.kind].good && (s.kind === 'burn' || s.kind === 'bleed' || s.kind === 'poison')) {
       const amount = s.value * mitigation(unit);
-      const { battle } = game;
-      wound(game, unit, amount, [...battle.heroes, ...battle.enemies].find((u) => u.uid === s.source));
+      wound(game, unit, amount, source, s.kind);
       game.events.push({ type: 'damage', uid: unit.uid, amount, crit: false, from: s.source, dot: s.kind });
     }
   }
   if (unit.statuses.some((s) => s.left <= 1e-6)) unit.statuses = unit.statuses.filter((s) => s.left > 1e-6);
-  if (unit.mods.regen) restore(game, unit, unit.maxHp * unit.mods.regen * TICK, false);
+  if (unit.mods.regen) restore(game, unit, unit.maxHp * unit.mods.regen * TICK, undefined, false);
 }
 
 function act(game: Game, unit: Unit): void {
@@ -550,6 +611,7 @@ function act(game: Game, unit: Unit): void {
     unit.attackIn = Math.max(unit.attackIn, 0.6);
     useSkill(game, unit, slot.skill, allies, foes);
     react(game, unit, 'skill');
+    if (unit.side === 'hero' && slot.skill.cooldown >= ULTIMATE) game.save.tally.ultimates++;
     return;
   }
 
@@ -592,7 +654,10 @@ export function tick(game: Game): void {
   if (!battle.enemies.some(isAlive)) {
     battle.phase = 'victory';
     battle.time = 0;
-    save.gold += Math.round(stageGold(save.stage) * goldBonus(save.legacy));
+    save.tally.kills += battle.enemies.length;
+    for (const e of battle.enemies) { if (e.boss) save.tally.bosses++; if (e.elite) save.tally.elites++; }
+    if (battle.trial) { winTrial(game, battle.trial); return; }
+    save.gold += Math.round(stageGold(save.stage) * goldOf(save));
     const first = save.pushing && save.stage === save.maxStage;
     const item = rollItem(!isBossStage(save.stage) ? (battle.enemies.some((e) => e.elite) ? 'elite' : 'normal') : first ? 'firstBoss' : 'boss', save.stage, save.nextItem, game.rng, dropBonus(save.legacy), HERO_IDS.filter((id) => save.levels[id] !== undefined));
     if (item) gainItem(game, item);
@@ -607,15 +672,68 @@ export function tick(game: Game): void {
       levelParty(game);
       game.spent += before - save.gold;
     }
+    settleFeats(game);
   } else if (!battle.heroes.some(isAlive) || battle.time >= BALANCE.maxFightSeconds) {
+    game.fall = describeFall(game);
     battle.phase = 'defeat';
     battle.time = 0;
+    save.tally.falls++;
+    settleFeats(game);
+    // Perder uma provação não custa nada à jornada.
+    if (battle.trial) { game.events.push({ type: 'trial', ...battle.trial, won: false }); return; }
     // Recua e passa a juntar cinzas, até o jogador decidir avançar de novo.
     const boss = Math.floor((save.maxStage - 1) / STAGES_PER_ZONE) * STAGES_PER_ZONE;
     save.stage = save.pushing && save.orders?.boss && boss ? boss : Math.max(1, save.stage - 1);
     if (save.pushing) { save.fallen = true; game.rest = 0; }
     save.pushing = false;
   }
+}
+
+function describeFall({ battle, save }: Game): Fall {
+  const sum = (pick: (u: Unit) => number) => battle.enemies.reduce((n, u) => n + pick(u), 0);
+  return {
+    stage: save.stage, trial: battle.trial, foes: [...new Set(battle.enemies.map((e) => e.name))].join(', '), boss: battle.enemies.some((e) => e.boss),
+    seconds: battle.time, timeout: battle.heroes.some(isAlive), left: sum((u) => u.hp) / sum((u) => u.maxHp),
+    heroes: battle.heroes.map((u) => ({ id: u.hero!, maxHp: u.maxHp, ...(battle.log.get(u.uid) ?? { dealt: 0, taken: 0, mended: 0 }) })),
+  };
+}
+
+// ---------- Provações, feitos e coleção ----------
+
+export const trialsOpen = (save: Save) => save.bestStage >= TRIAL_STAGE;
+/** Desafia o próximo grau de uma provação. */
+export function startTrial(game: Game, id: number): boolean {
+  if (!trialsOpen(game.save) || !TRIALS[id]) return false;
+  startBattle(game, { id, rank: game.save.seals[id] + 1 });
+  return true;
+}
+/** Desiste da provação e volta à jornada. */
+export function leaveTrial(game: Game): void { if (game.battle.trial) startBattle(game); }
+
+function winTrial(game: Game, { id, rank }: { id: number; rank: number }): void {
+  const { save } = game;
+  save.seals[id] = Math.max(save.seals[id], rank);
+  save.souls += trialSouls(rank);
+  const item = rollItem('firstBoss', trialStage(rank), save.nextItem, game.rng, 1, HERO_IDS.filter((h) => save.levels[h] !== undefined));
+  if (item) gainItem(game, item);
+  game.events.push({ type: 'trial', id, rank, won: true });
+  settleFeats(game);
+}
+
+/** Anota os marcos recém-alcançados. */
+function settleFeats(game: Game, announce = true): void {
+  const { save } = game;
+  for (const id of FEAT_IDS) {
+    const met = marksMet(FEATS[id], save), before = save.feats[id] ?? 0;
+    if (met <= before) continue;
+    save.feats[id] = met;
+    if (announce) game.events.push({ type: 'feat', feat: id, mark: met });
+  }
+}
+
+function discover(save: Save, item: Item): void {
+  const key = pieceKey(item);
+  if (key && !save.found.includes(key)) save.found.push(key);
 }
 
 /** Segundos até o grupo tentar de novo por conta própria, ou null se vai esperar o jogador. */
@@ -664,7 +782,7 @@ function unlockHeroes(game: Game): void {
 function refreshUnit(game: Game, id: HeroId): void {
   const unit = game.battle.heroes.find((u) => u.hero === id);
   if (!unit) return;
-  const { hp, atk, mods, skills, triggers } = heroStats(game.save, id);
+  const { hp, atk, mods, skills, triggers } = fightStats(game.save, id, game.battle.trial);
   unit.hp *= hp / unit.maxHp;
   unit.maxHp = hp;
   unit.atk = atk;
@@ -706,6 +824,7 @@ export function resetTalents(game: Game, id: HeroId): void {
 function gainItem(game: Game, item: Item): void {
   const { save } = game;
   save.nextItem++;
+  discover(save, item);
   let salvaged = item.rarity <= save.autoSalvage;
   if (salvaged) save.shards += salvageValue(item);
   else {
@@ -780,6 +899,8 @@ export function upgradeItem(game: Game, itemId: number): boolean {
   if (save.shards < cost) return false;
   save.shards -= cost;
   found.item.plus++;
+  save.tally.upgrades++;
+  settleFeats(game);
   if (found.hero) refreshUnit(game, found.hero);
   return true;
 }

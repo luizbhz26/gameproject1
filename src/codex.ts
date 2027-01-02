@@ -57,7 +57,7 @@ export const DANGERS: { stage: number; title: string; text: string }[] = [
   { stage: 6, title: 'Inimigos pesados', text: 'Na segunda metade de cada zona surge um inimigo maior, com golpe próprio.' },
   { stage: BALANCE.eliteStage, title: 'Elites', text: 'Alguns inimigos aparecem com um dom, e a chance cresce a cada fase. São mais fortes e deixam itens melhores.' },
   { stage: BALANCE.wrathStage, title: 'Segunda fase', text: 'Chefes se enfurecem ao cair à metade da vida.' },
-  { stage: ZONES.length * STAGES_PER_ZONE + 1, title: 'Segundo ciclo', text: 'Vhar recomeça mais fundo: inimigos comuns e chefes ganham uma habilidade nova.' },
+  { stage: ZONES.length * STAGES_PER_ZONE + 1, title: 'Segundo ciclo', text: 'Vhar recomeça mais fundo: inimigos comuns e chefes ganham uma habilidade nova. As provações se abrem no Diário.' },
   { stage: BALANCE.twinEliteStage, title: 'Elites em dupla', text: 'Quando um elite aparece, traz outro consigo.' },
 ].sort((a, b) => a.stage - b.stage);
 

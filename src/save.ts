@@ -1,6 +1,8 @@
 import { HERO_IDS, MAX_PARTY, type HeroId } from './data';
 import { ORDER_IDS, allNodes, spentPoints, totalPoints, type Orders, type Save, type Talents } from './engine';
+import { FEATS, FEAT_IDS, PIECES, TALLIES, emptyTally, type Feats } from './deeds';
 import { LEGACY, LEGACY_IDS, type Legacy } from './legacy';
+import { noSeals } from './trials';
 import { BAG_SIZE, LEGENDARY, SLOTS, canWear, parseItem, type Item } from './gear';
 
 const KEY = 'gameproject1.save';
@@ -59,7 +61,14 @@ export function parseSave(raw: string): Save | null {
     const party = HERO_IDS.filter((id: HeroId) => levels[id] !== undefined && wanted.includes(id)).slice(0, MAX_PARTY);
     if (party.length === 0) return null;
 
-    const maxStage = Math.floor(data.maxStage);
+    const maxStage = Math.floor(data.maxStage), bestStage = Math.max(maxStage, isCount(data.bestStage, 1) ? Math.floor(data.bestStage) : 1);
+    // Campos novos: num save antigo, começam do que dá para deduzir.
+    const tally = emptyTally(), feats: Feats = {};
+    for (const key of TALLIES) if (isCount(data.tally?.[key], 0)) tally[key] = Math.floor(data.tally[key]);
+    if (!data.tally) Object.assign(tally, { bosses: Math.floor((bestStage - 1) / 10), kills: (bestStage - 1) * 3 });
+    for (const id of FEAT_IDS) if (isCount(data.feats?.[id], 1)) feats[id] = Math.min(Math.floor(data.feats[id]), FEATS[id].marks.length);
+    const found = [...new Set<string>(Array.isArray(data.found) ? data.found : [])].filter((key) => PIECES.has(key));
+    const seals = noSeals().map((_, i) => (isCount(data.seals?.[i], 1) ? Math.floor(data.seals[i]) : 0));
     return {
       version: 1, gold: data.gold, maxStage, stage: Math.min(Math.floor(data.stage), maxStage),
       pushing: data.pushing !== false, fallen: data.fallen === true && data.pushing === false,
@@ -67,7 +76,7 @@ export function parseSave(raw: string): Save | null {
       levels, talents, gear, bag,
       shards: isCount(data.shards, 0) ? Math.floor(data.shards) : 0, autoSalvage,
       nextItem: Math.max(isCount(data.nextItem, 1) ? Math.floor(data.nextItem) : 1, ...[...seen].map((id) => id + 1)), party,
-      bestStage: Math.max(maxStage, isCount(data.bestStage, 1) ? Math.floor(data.bestStage) : 1), memories, plan,
+      bestStage, seals, tally, feats, found, memories, plan,
       souls: isCount(data.souls, 0) ? Math.floor(data.souls) : 0, legacy, rebirths: isCount(data.rebirths, 0) ? Math.floor(data.rebirths) : 0,
       lastSeen: isCount(data.lastSeen, 0) ? data.lastSeen : 0,
     };
