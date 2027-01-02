@@ -1,0 +1,20 @@
+{
+  "name": "cerca-viva",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run --dir tests",
+    "graph": "GRAPHIFY_BACKEND=none uvx -q --from graphifyy==0.9.140 graphify extract src --code-only --out .",
+    "skills": "sh dev/check-skills.sh",
+    "balance": "vite build --ssr dev/balance.ts --outDir node_modules/.balance --emptyOutDir --logLevel error && HOURS=${HOURS:-4} node node_modules/.balance/balance.js"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,7 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Cenas</title><style>body{background:#222;margin:0;display:grid;grid-template-columns:1fr 1fr;gap:4px}canvas{image-rendering:pixelated;width:100%}</style>
+<script type="module">
+import * as S from '/src/art/scene.ts'; import { PLACES } from '/src/data.ts';
+const W = 420, show = (f) => { const c = document.createElement('canvas'); c.width = W; c.height = S.H; f(c.getContext('2d')); document.body.append(c); };
+[['mercado','limpo'],['hospital','poente'],['ferro','chuva'],['sitio','neblina'],['farmacia','noite']].forEach(([p, k], i) => show((g) => { g.drawImage(S.sky(W, k, i), 0, 0); g.drawImage(S.far(512, k, i), 0, 0); g.drawImage(S.town(960, p, PLACES[p].sign, k, i), 0, 0); g.drawImage(S.road(800, k, i), 0, 0); g.drawImage(S.front(900, k, i), 0, 0); }));
+[[1,'limpo'],[3,'poente'],[8,'noite']].forEach(([l, k]) => show((g) => { const builds = Object.fromEntries(['cerca','torre','horta','dormitorio','deposito','oficina','enfermaria','radio'].map((b) => [b, l])); const a = { builds, fence: l === 3 ? .5 : 1, kind: k }; g.drawImage(S.sky(480, k, 9), 0, 0); g.drawImage(S.far(512, k, 9), 0, 0); g.drawImage(S.road(480, k, 9, false), 0, 0); g.drawImage(S.camp(a), 0, 0); const f = S.campFront(a); g.drawImage(f.back, 0, 0); g.drawImage(f.fence, 0, 0); }));
+</script>

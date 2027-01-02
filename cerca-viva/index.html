@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Cerca Viva</title>
+<meta name="claude:search" content="Jogo idle de sobrevivência zumbi em pixel art, em português. O jogador manda um grupo de busca por uma rodovia gerada por sorteio, escolhe rotas, aceita ou recusa sobreviventes, negocia com outros acampamentos e fortifica um posto de gasolina contra invasões. Interface com placas de estrada verdes.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800;900&display=swap">
+</head>
+<body>
+<header>
+  <h1>Cerca Viva</h1>
+  <div id="stock" aria-label="Depósito"></div>
+  <button id="settings" data-do="ajustes" class="quiet">Ajustes</button>
+</header>
+<main>
+  <section id="left">
+    <div id="frame">
+      <canvas id="stage" aria-label="Cena do jogo"></canvas>
+      <div id="place"></div>
+      <div id="alert" role="status"></div>
+      <div id="feed" aria-live="polite"></div>
+    </div>
+    <nav id="modes" aria-label="Onde olhar"></nav>
+    <div id="panel"></div>
+  </section>
+  <aside>
+    <div id="goal"></div>
+    <nav id="tabs" aria-label="Acampamento"></nav>
+    <div id="side"></div>
+  </aside>
+</main>
+<dialog id="box"></dialog>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
