@@ -44,7 +44,7 @@ export function openMixer(sound: Sound, onChange: () => void, onQuality: (q: Qua
     ${ROWS.map(([id, name]) => `<label class="fader"><span>${name}</span><input type="range" min="0" max="100" id="s-${id}" value="${Math.round(sound.mix[id] * 100)}"><output for="s-${id}"></output></label>`).join('')}
     <h3 id="quality-name">Qualidade da imagem</h3>
     <div class="tabs" role="group" aria-labelledby="quality-name">${QUALITIES.map(([q, name]) => `<button type="button" data-q="${q}">${name}</button>`).join('')}</div>
-    <p class="lore">A automática reduz luzes e chuva se o aparelho não acompanhar.</p>
+    <p class="lore">A automática ajusta o detalhe ao tamanho da cena e alivia os efeitos se o aparelho não acompanhar. A Alta usa sempre o detalhe máximo.</p>
     <h3>Impacto dos golpes</h3>
     ${IMPACT.map(([id, name]) => `<label class="fader"><span>${name}</span><input type="range" min="0" max="100" step="5" id="i-${id}" value="${Math.round(readFeel()[id] * 100)}"><output for="i-${id}">${Math.round(readFeel()[id] * 100)}%</output></label>`).join('')}
     <p class="lore">Em 0%, a câmera fica parada e a tela não pisca.</p>`;

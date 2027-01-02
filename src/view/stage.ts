@@ -22,6 +22,7 @@ import { FigureLight, FinishFilter } from './light';
 import { FogFilter, RainFilter } from './shaders';
 import type { Feel } from '../mixer';
 import { FlashLimit, Shake } from './impact';
+import { Pane } from './pane';
 import { WaterFilter } from './water';
 import { makeTextures, pixelTexture, type Textures } from './textures';
 
@@ -324,6 +325,11 @@ export class Stage {
   private readonly grade = new FinishFilter();
   private readonly figures = new FigureLight();
   private readonly rain = new RainFilter();
+  private readonly mists = this.fogs.map((f) => new Pane(f, VIEW_W, VIEW_H));
+  private readonly drizzle = new Pane(this.rain, VIEW_W, VIEW_H);
+  /** Quais névoas esta cena usa. */
+  private foggy: number[] = [];
+  private hazy = false;
   /** Clarões das armas: somam luz por cima das figuras, fora do volume delas. */
   private readonly flares = new Container();
   private readonly water = new WaterFilter();
@@ -403,7 +409,9 @@ export class Stage {
       this.pointer.tx = (e.clientX / innerWidth) * 2 - 1;
       this.pointer.ty = clamp(e.clientY / innerHeight) * 2 - 1;
     });
-    new ResizeObserver(([e]) => { if (e.contentRect.width) this.shownWidth = e.contentRect.width; }).observe(app.canvas);
+    new ResizeObserver(([e]) => { if (e.contentRect.width) { this.shownWidth = e.contentRect.width; this.resized = true; } }).observe(app.canvas);
+    // Monitores de 120 ou 144 Hz não precisam refazer a cena a cada quadro.
+    app.ticker.maxFPS = 80;
     app.ticker.add((ticker) => this.update(Math.min(0.25, ticker.elapsedMS / 1000)));
   }
 
@@ -436,6 +444,8 @@ export class Stage {
     this.layerTextures.clear();
     const scene = this.scene = buildScene(id, cycle);
     this.layers = [];
+    this.foggy = [];
+    this.hazy = false;
     this.scroll = 0;
     const rgb = (c: number) => [(c >> 16) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255];
     this.grade.u.uShadow.set(rgb(scene.grade.shadow));
@@ -458,10 +468,8 @@ export class Stage {
       const filter = this.fogs[index];
       const c = scene.fog.color;
       filter.u.uColor.set(rgb(c));
-      const quad = new Sprite(Texture.WHITE);
-      quad.setSize(VIEW_W, VIEW_H);
-      quad.filters = [filter];
-      parent.addChild(quad);
+      this.foggy.push(index);
+      parent.addChild(new Sprite(this.mists[index].target));
     };
     const add = (layer: Layer, front: boolean) => {
       const sprite = new TilingSprite({ texture: this.layerTexture(layer.canvas), width: VIEW_W + 40, height: VIEW_H });
@@ -482,9 +490,7 @@ export class Stage {
     });
     fog(2, this.foreground);
     if (id === 'swamp') {
-      const quad = new Sprite(Texture.WHITE);
-      quad.setSize(VIEW_W, VIEW_H);
-      quad.filters = [this.rain];
+      const quad = new Sprite(this.drizzle.target);
       quad.visible = this.quality > 0;
       this.shower = quad;
       this.foreground.addChild(quad);
@@ -540,6 +546,11 @@ export class Stage {
     });
 
     Object.assign(this.rain.u, { uTime: this.calm ? 0 : this.time % 600, uScroll: this.scroll });
+    // Parada, a névoa anda devagar: basta refazer uma por quadro. Na marcha, todas acompanham o chão.
+    const { renderer } = this.app;
+    this.foggy.forEach((f, i) => { if (moved > 0.01 || !this.hazy || this.frame % this.foggy.length === i) this.mists[f].paint(renderer); });
+    this.hazy = true;
+    if (this.shower?.visible && !this.shower.destroyed) this.drizzle.paint(renderer);
     this.sun.x = lx;
     this.sun.y = ly;
 
@@ -586,6 +597,7 @@ export class Stage {
     }
     water.flow(dt, moved);
     Object.assign(water.u, { uTime: this.calm ? 0 : this.time % 1000, uScroll: this.groundOffset, uSunX: this.sun.x });
+    if (this.frame % 2 === 0 || moved > 0.01) water.paint(this.app.renderer);
     water.u.uCam.set([camera.x, camera.y, camera.scale.x]);
     this.app.renderer.render({ container: this.mirrors, target: water.figures, clear: true, clearColor: [0, 0, 0, 0] });
   }
@@ -1009,6 +1021,7 @@ export class Stage {
   // ---------- Quadro ----------
 
   private update(real: number) {
+    this.fit();
     this.sync();
     this.clock += real;
     const frame = real;
@@ -1045,7 +1058,8 @@ export class Stage {
     const started = performance.now();
     this.frame++;
     // Em aparelhos lentos, os atores se revezam: a pose muda menos vezes, o movimento segue liso.
-    const every = this.drawCost > 14 ? 3 : this.drawCost > 7 ? 2 : 1;
+    // Acima de 45 quadros por segundo, metade deles por vez já dá 30 poses por segundo.
+    const every = this.drawCost > 14 ? 3 : this.drawCost > 7 || frame < 0.022 ? 2 : 1;
     let rage = 0;
     for (const [i, a] of this.actors.entries()) {
       const { unit } = a, slot = a.homeX;
@@ -1118,8 +1132,10 @@ export class Stage {
     }
   }
 
-  /** 2 é tudo ligado; 0 dispensa volume, brilho em camadas e chuva. */
-  private quality: 0 | 2 = 2;
+  /** 2 é tudo ligado; 1 pinta menos pontos; 0 dispensa também volume, água, brilho em camadas e chuva. */
+  private quality: 0 | 1 | 2 = 2;
+  private sharp = false;
+  private resized = true;
   private shower?: Sprite;
   private pinned = false;
   private slowFrames = 0;
@@ -1131,11 +1147,21 @@ export class Stage {
 
   setQuality(choice: 'auto' | 'high' | 'light') {
     this.pinned = choice !== 'auto';
+    this.sharp = choice === 'high';
     this.slowFrames = 0;
     this.applyQuality(choice === 'light' ? 0 : 2);
   }
-  private applyQuality(quality: 0 | 2) {
+  /** Cada pixel da arte vira 3 ou 2 pontos. Dois bastam quando a cena aparece pequena, e custam menos da metade. */
+  private fit() {
+    if (!this.resized) return;
+    this.resized = false;
+    const { renderer } = this.app, small = this.shownWidth * Math.min(2, devicePixelRatio) <= VIEW_W * 2.4;
+    const density = this.sharp || (this.quality === 2 && !small) ? 1 : 2 / SCALE;
+    if (renderer.resolution !== density) renderer.resize(VIEW_W * SCALE, VIEW_H * SCALE, density);
+  }
+  private applyQuality(quality: 0 | 1 | 2) {
     this.quality = quality;
+    this.resized = true;
     this.grade.lean = quality === 0;
     this.grade.u.uGlow = quality ? 1 : 0;
     if (!quality) this.grade.u.uShaft = 0;
@@ -1145,9 +1171,10 @@ export class Stage {
   }
   private measure(real: number) {
     if (this.pinned || !this.quality || document.hidden) return;
-    // Uns quatro segundos abaixo de 27 quadros: melhor fluido do que enfeitado.
-    this.slowFrames = Math.max(0, this.slowFrames + (real > (this.top ? 0.055 : 0.037) ? real : -real * 2));
-    if (this.slowFrames > 4) this.applyQuality(0);
+    // Uns três segundos abaixo de 45 quadros e a cena pinta menos pontos; se ainda assim ficar abaixo de 27, perde enfeites.
+    const limit = this.top ? 0.055 : this.quality === 2 ? 0.022 : 0.037;
+    this.slowFrames = Math.max(0, this.slowFrames + (real > limit ? real : -real * 2));
+    if (this.slowFrames > 3) { this.slowFrames = 0; this.applyQuality(this.quality === 2 ? 1 : 0); }
   }
 
   /** Alguém cai: o chefe leva a cena junto. */

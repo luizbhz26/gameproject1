@@ -1,0 +1,44 @@
+<!doctype html><meta charset="utf-8"><title>medindo</title><style>#stage{width:912px}</style>
+<div id="stage"></div><pre id="o"></pre>
+<script type="module">
+// Onde vai o tempo de cada quadro. ?fase=15 escolhe a cena. Desliga uma peça por vez e compara.
+import { createGame, newSave, tick } from '/src/engine.ts';
+import { HERO_IDS } from '/src/data.ts';
+import { Stage } from '/src/view/stage.ts';
+import '/src/style.css';
+const q = new URLSearchParams(location.search), fase = Number(q.get('fase') ?? 15), N = Number(q.get('n') ?? 7);
+const game = createGame({ ...newSave(), stage: fase, maxStage: fase, bestStage: fase, levels: Object.fromEntries(HERO_IDS.map((h) => [h, 200])), party: HERO_IDS.slice(0, 4) }, Math.random);
+const s = await Stage.create(document.getElementById('stage'), game), { app } = s, { gl } = app.renderer;
+app.ticker.stop();
+await new Promise((r) => setTimeout(r, 300));
+s.setQuality(q.get('q') ?? 'high');
+const px = new Uint8Array(4), sync = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); };
+let t = 0;
+const frame = () => {
+  if ((t += 1 / 60) > 0.1) { t = 0; tick(game); for (const e of game.battle.enemies) e.hp = e.maxHp; for (const e of game.battle.heroes) e.hp = e.maxHp; }
+  const a = performance.now(); s.update(1 / 60); const b = performance.now(); app.renderer.render(app.stage); sync(); return [b - a, performance.now() - b];
+};
+for (let i = 0; i < 100; i++) { t += 1 / 60; if (t > 0.1) { t = 0; tick(game); } s.update(1 / 60); }
+const med = (l) => l.sort((a, b) => a - b)[l.length >> 1];
+const time = () => { const r = Array.from({ length: N }, frame); return [med(r.map((x) => x[0])), med(r.map((x) => x[1]))]; };
+const fogs = s.fogs, hide = (list) => () => { for (const o of list) o.visible = false; return () => { for (const o of list) o.visible = true; }; };
+const quads = (root, f) => root.children.filter((c) => c.filters?.some((x) => f.includes(x)));
+const cases = {
+  agua: () => { const f = s.backdrop.filters; s.backdrop.filters = []; return () => { s.backdrop.filters = f; }; },
+  nevoa: hide([...quads(s.backdrop, fogs), ...quads(s.foreground, fogs)]),
+  chuva: hide(s.shower && !s.shower.destroyed ? [s.shower] : []),
+  volume: () => { const f = s.actorsLayer.filters; s.actorsLayer.filters = []; return () => { s.actorsLayer.filters = f; }; },
+  brilho: () => { s.grade.lean = true; return () => { s.grade.lean = false; }; },
+  camadas: hide(s.layers.map((l) => l.sprite)),
+  objetos: hide([...s.layers.flatMap((l) => l.group?.root ? [l.group.root] : [])]),
+  reflexos: () => { const f = s.flowWater; s.flowWater = () => {}; return () => { s.flowWater = f; }; },
+  magias: hide([s.fx.back, s.fx.front]),
+  nada: hide([s.camera.parent]),
+  acabamento: () => { const w = s.camera.parent, f = w.filters; w.filters = []; return () => { w.filters = f; }; },
+};
+const out = { tudo: [], ...Object.fromEntries(Object.keys(cases).map((k) => [k, []])) };
+for (let r = 0; r < 2; r++) { out.tudo.push(time()); for (const k in cases) { const back = cases[k](); out[k].push(time()); back(); } }
+const m = (k, i) => Math.min(...out[k].map((x) => x[i]));
+document.getElementById('o').textContent = `[${app.canvas.width}x${app.canvas.height}] camadas ${s.layers.map((l) => { const c = l.layer.canvas, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let a = c.height, b = 0, n = 0; for (let y = 0; y < c.height; y++) { let any = 0; for (let x = 0; x < c.width; x++) if (d[(y * c.width + x) * 4 + 3]) any++; if (any) { a = Math.min(a, y); b = y; n += any; } } return a + '-' + b + ':' + Math.round(n / c.width / c.height * 100) + '%'; }).join(' ')}\nfase ${fase} (${s.sceneId}) atores ${s.actors.length}\nlogica+bonecos ${m('tudo', 0).toFixed(1)} ms | tela ${m('tudo', 1).toFixed(1)} ms\n` + Object.keys(cases).map((k) => `  sem ${k}: -${(m('tudo', 1) - m(k, 1)).toFixed(1)}`).join('\n');
+document.title = 'ok';
+</script>
