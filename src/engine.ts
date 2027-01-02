@@ -1,7 +1,7 @@
 // Simulação pura: não conhece DOM, PixiJS nem relógio. Quem chama informa o tempo decorrido.
 import {
   ASCENSION_LEVEL, BALANCE, BASE_MODS, ELITES, ENEMIES, HEROES, HERO_IDS, MAX_PARTY, OATH_LEVEL, STAGES_PER_ZONE, STATUS, ULTIMATE, ZONES, talentPoints,
-  type Effect, type EliteId, type EnemyId, type HeroId, type Mods, type Path, type Skill, type StatusKind, type TalentNode, type Target, type Trigger, type TriggerOn, type ZoneDef,
+  type Effect, type EliteId, type EnemyId, type HeroId, type Mods, type Path, type Skill, type StatusKind, type TalentNode, type Target, type Trigger, type TriggerOn, type ZoneDef, type PathId
 } from './data';
 import {
   BAG_SIZE, FORGE_COST, MAX_PLUS, SLOTS, activeSets, canWear, fitScore, forgeItem, gearBonus, itemScore, legendOf, pieceOf, rollItem, salvageValue, upgradeCost, type Gear, type Item, type Slot,
@@ -808,6 +808,9 @@ export function learnTalent(game: Game, id: HeroId, nodeId: string): boolean {
   if (talentBlock(game.save, id, nodeId)) return false;
   const talents = (game.save.talents[id] ??= {});
   talents[nodeId] = (talents[nodeId] ?? 0) + 1;
+  const plan = game.save.plan[id], sworn = chosenPath(id, talents);
+  // Jurar outro caminho encerra o que vinha sendo seguido.
+  if (plan && sworn && chosenPath(id, plan) !== sworn) delete game.save.plan[id];
   refreshUnit(game, id);
   return true;
 }
@@ -942,10 +945,28 @@ export const canRebirth = (save: Save) => save.maxStage >= REBIRTH_STAGE;
 function followPlan(save: Save, id: HeroId): void {
   const plan = save.plan[id];
   if (!plan) return;
-  for (const node of allNodes(id)) while ((save.talents[id]?.[node.id] ?? 0) < (plan[node.id] ?? 0) && !talentBlock(save, id, node.id)) {
-    const talents = (save.talents[id] ??= {});
-    talents[node.id] = (talents[node.id] ?? 0) + 1;
+  // Primeiro abre tudo o que puder, depois aprofunda por igual; o talento sem fim fica com a sobra.
+  for (const cap of [1, 2, 3, 4, 5, Infinity]) for (const node of allNodes(id)) {
+    while (freePoints(save, id) > 0 && (save.talents[id]?.[node.id] ?? 0) < Math.min(cap, plan[node.id] ?? 0) && !talentBlock(save, id, node.id)) {
+      const talents = (save.talents[id] ??= {});
+      talents[node.id] = (talents[node.id] ?? 0) + 1;
+    }
   }
+}
+
+/** Tudo o que um caminho tem a oferecer, com o primeiro dos dois dogmas. */
+export function pathPlan(id: HeroId, path: PathId): Talents {
+  const { trunk, paths } = HEROES[id], { nodes, rise } = paths.find((p) => p.id === path)!, dogma = nodes.find((n) => n.fork);
+  return Object.fromEntries([...trunk, ...nodes, ...rise.nodes].filter((n) => !n.fork || n === dogma).map((n) => [n.id, n.ranks]));
+}
+
+/** Entrega os talentos a um caminho: gasta os pontos de agora e os que vierem. `null` devolve a escolha ao jogador. */
+export function followPath(game: Game, id: HeroId, path: PathId | null): boolean {
+  const { save } = game, sworn = chosenPath(id, save.talents[id]);
+  if (save.levels[id] === undefined || (path && sworn && sworn.id !== path)) return false;
+  if (path) { save.plan[id] = pathPlan(id, path); followPlan(save, id); } else delete save.plan[id];
+  refreshUnit(game, id);
+  return true;
 }
 
 /** Troca níveis, cinzas, talentos e fase por almas. Retorna as almas ganhas, ou 0 se ainda não pode. */
@@ -959,7 +980,9 @@ export function rebirth(game: Game): number {
     const level = save.levels[id];
     if (level === undefined) continue;
     save.memories[id] = Math.max(save.memories[id] ?? 1, level);
-    if (save.talents[id]) save.plan[id] = save.talents[id];
+    const learned = save.talents[id], plan = save.plan[id];
+    // Quem seguia um caminho continua nele, com o que escolheu por fora.
+    if (learned) save.plan[id] = plan && chosenPath(id, plan) === chosenPath(id, learned) ? { ...plan, ...Object.fromEntries(Object.entries(learned).map(([k, v]) => [k, Math.max(v, plan[k] ?? 0)])) } : learned;
   }
   Object.assign(save, { gold: 0, stage: 1, maxStage: 1, pushing: true, fallen: false, talents: {} });
   awaken(game);

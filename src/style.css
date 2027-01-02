@@ -10,7 +10,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 'Ale
 h1, h2, h3, p { margin: 0; }
 h1, h2, h3 { font-family: var(--title); font-weight: 700; line-height: 1.1; }
 header, main, footer { width: min(100%, 1240px); margin: auto; padding-inline: 16px; }
-#open-journal { margin-left: auto; }
+h1 { margin-right: auto; }
 #bonds { margin: 12px 0 0; color: var(--dim); display: flex; flex-wrap: wrap; gap: 2px 14px; }
 #bonds b { color: var(--ash); }
 header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-block: 10px; }
@@ -53,6 +53,12 @@ button.go:disabled { background: #241a1d; border-color: var(--line); }
 #banner small { display: block; font: 500 clamp(13px, 1.8cqw, 18px) 'Alegreya Sans', sans-serif; color: var(--ink); margin-top: 6px; }
 #banner.show { animation: banner 2.6s both; }
 #banner.death { color: #c23a30; }
+/* Aviso comum: uma tira no chão da cena, longe dos rostos e dos números. */
+#banner.small { inset: auto 0 10px; background: none; text-shadow: none; }
+#banner.small.show { animation-duration: 3.4s; }
+#banner.small > div { max-width: calc(100cqw - 20px); background: #0d0a0eee; border: 1px solid var(--line); border-left: 3px solid var(--ash); padding: 5px 12px 6px; font-size: clamp(15px, 2cqw, 18px); line-height: 1.15; text-align: left; }
+#banner.small small { font-size: 15px; margin-top: 2px; }
+#boss:not([hidden]) ~ #banner.small { bottom: calc(6% + 46px); }
 @keyframes banner { 0% { opacity: 0; transform: scale(.94) } 18%, 74% { opacity: 1 } 100% { opacity: 0; transform: scale(1.04) } }
 
 .bar-title { display: flex; justify-content: space-between; align-items: center; margin: 14px 0 10px; }
@@ -253,6 +259,7 @@ h4 { margin: 12px 0 2px; font: 700 16px var(--title); color: var(--ash); }
   header { gap: 8px; padding-block: 6px; }
   /* O nome do jogo já está na aba; aqui o lugar é das cinzas. */
   h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .purse { margin-right: auto; }
   #purse { order: -1; justify-content: start; min-width: 0; }
   #rate { text-align: left; }
   .tree-head h2 { font-size: 21px; }
@@ -309,6 +316,7 @@ html:has(body.mini) { background: transparent; overflow: hidden; }
 .mini #stage { aspect-ratio: 480 / 156; background: none; border: 0; -webkit-app-region: drag; }
 .mini #stage canvas { position: absolute; left: 0; top: -44.87%; height: 166.67%; -webkit-mask: linear-gradient(transparent 27%, #000 42%), linear-gradient(90deg, transparent, #000 5%, #000 95%, transparent); -webkit-mask-composite: source-in; mask-composite: intersect; }
 .mini #banner { font-size: clamp(18px, 5vw, 38px); }
+.mini #boss:not([hidden]) ~ #banner.small { bottom: calc(3% + 16px); }
 .mini #boss { left: 24%; right: 24%; bottom: 3%; }
 .mini #boss b { display: none; }
 #strip { height: 30px; display: flex; align-items: center; gap: 4px; padding: 0 4px 0 10px; background: #0d0a0eee; border: 1px solid var(--line); font-size: 13px; white-space: nowrap; overflow: hidden; -webkit-app-region: drag; }
@@ -356,3 +364,23 @@ html:has(body.mini) { background: transparent; overflow: hidden; }
   #push { padding-inline: 8px; font-size: 14px; }
   #zone { max-width: 150px; line-height: 1.1; }
 }
+/* Primeiros passos */
+.later { display: none !important; }
+#tip { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; padding: 8px 4px 8px 12px; background: #241c16; border: 1px solid #6d5a38; line-height: 1.3; }
+#tip span { flex: 1; }
+#tip button { flex: none; width: 44px; padding: 0; background: none; border: 0; color: var(--dim); font-size: 20px; }
+.hint { outline: 2px solid #ffe2a0 !important; outline-offset: 2px; animation: hint 1.6s ease-in-out infinite; }
+.fresh { animation: hint 1.2s ease-in-out 3; }
+@keyframes hint { 50% { box-shadow: 0 0 14px 2px #ffe2a088; } }
+@media (prefers-reduced-motion: reduce) { .hint, .fresh { animation: none; } }
+/* Caminhos sugeridos e comparação de itens */
+.branch .role { color: var(--ash); margin-bottom: 8px; }
+.branch .follow { min-height: 40px; margin-bottom: 10px; }
+.branch .follow[aria-pressed=true] { border-color: #7fa66c; color: #a9cf98; }
+.swap { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--line); }
+.swap h4 { margin: 0 0 4px; }
+.swap ul { list-style: none; margin: 0; padding: 0; }
+.swap i { font-style: normal; font-size: 12px; }
+.gains, .gains b { color: #a9cf98; }
+.losses, .losses b { color: #e58d80; }
+.swap p { color: var(--dim); }

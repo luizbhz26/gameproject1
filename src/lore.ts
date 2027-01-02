@@ -154,3 +154,13 @@ export function firstSeen(id: EnemyId): number {
   const zone = ZONES.findIndex((z) => z.enemies.includes(id) || z.heavy === id);
   return zone * STAGES_PER_ZONE + (ZONES[zone].heavy === id ? 6 : 1);
 }
+
+/** Em poucas palavras, para que serve cada caminho. */
+export const PATH_ROLES: Record<HeroId, Record<PathId, string>> = {
+  knight: { a: 'Protege o grupo', b: 'Ataca todos e se cura', c: 'Dano forte em um alvo' },
+  priestess: { a: 'Cura e protege', b: 'Dano e enfraquece inimigos', c: 'Bate e cura junto' },
+  pyromancer: { a: 'Fogo em todos', b: 'Fortalece o grupo', c: 'Enfraquece todos os inimigos' },
+  huntress: { a: 'Dano em um alvo e em chefes', b: 'Veneno em todos', c: 'Golpes rápidos e sangramento' },
+  necromancer: { a: 'Escudos para o grupo', b: 'Dano em todos e cura', c: 'Acaba com os feridos' },
+  executioner: { a: 'Ataca todos e se cura', b: 'Golpe pesado contra chefes', c: 'Resiste e trava inimigos' },
+};

@@ -1,8 +1,9 @@
 // Janela do arsenal: o que cada herói veste, a mochila e os fragmentos. E a escolha de fase.
 import { itemIcon } from './art/icons';
 import { HEROES, HERO_IDS, STAGES_PER_ZONE, type HeroId } from './data';
+import type { Mods } from './data';
 import { describeMods, describeSkill, describeTrigger } from './describe';
-import { equip, equipBest, findItem, forge, goToStage, salvage, unequip, upgradeItem, upgradePrice, zoneOf, type Game } from './engine';
+import { heroStats, equip, equipBest, findItem, forge, goToStage, salvage, unequip, upgradeItem, upgradePrice, zoneOf, type Game } from './engine';
 import { compact } from './format';
 import {
   BAG_SIZE, CLASS_RARITY, FORGE_COST, FORGE_ODDS, LEGENDARY, LEGENDS, MAX_PLUS, RARITIES, SLOTS, SLOT_NAMES, activeSets, canWear, fitScore, itemName, itemScore, legendOf, mainValue, pieceOf, salvageValue, setOf,
@@ -49,6 +50,30 @@ function sheet(item: Item, hero: HeroId, title: string, gear?: Gear): string {
     ${legend ? `<p class="legend"><b>${legend.skill.name}</b>: ${describeSkill(legend.skill)} Recarga: ${legend.skill.cooldown}s.</p>` : ''}</div>`;
 }
 
+/** O que muda no herói ao vestir o item no lugar do atual: ganhos, perdas e efeitos trocados. */
+export function swapEffect(save: Game['save'], hero: HeroId, item: Item): { gains: string[]; losses: string[] } {
+  const gear = save.gear[hero], now = heroStats(save, hero), then = heroStats({ ...save, gear: { ...save.gear, [hero]: { ...gear, [item.slot]: item } } }, hero);
+  const gains: string[] = [], losses: string[] = [];
+  for (const [key, name] of [['hp', 'Vida'], ['atk', 'Ataque']] as const) {
+    const change = then[key] / now[key] - 1;
+    if (Math.abs(change) >= 0.0005) (change > 0 ? gains : losses).push(`${name} ${compact(now[key])} → <b>${compact(then[key])}</b> (${change > 0 ? '+' : '-'}${pct(Math.abs(change))})`);
+  }
+  for (const key of Object.keys(then.mods) as (keyof Mods)[]) {
+    const change = then.mods[key] - now.mods[key];
+    if (key !== 'hp' && key !== 'atk' && Math.abs(change) >= 0.0005) (change > 0 ? gains : losses).push(describeMods({ [key]: change }));
+  }
+  const names = (s: typeof now) => [...s.skills, ...s.triggers].map((x) => x.name), had = names(now), has = names(then);
+  for (const n of has) if (!had.includes(n)) gains.push(n);
+  for (const n of had) if (!has.includes(n)) losses.push(n);
+  return { gains, losses };
+}
+
+function swapBox(save: Game['save'], hero: HeroId, item: Item): string {
+  const { gains, losses } = swapEffect(save, hero, item);
+  const list = (title: string, mark: string, lines: string[]) => `<div class="${mark === '▲' ? 'gains' : 'losses'}"><h4>${title}</h4>${lines.length ? `<ul>${lines.map((l) => `<li><i aria-hidden="true">${mark}</i> ${l}</li>`).join('')}</ul>` : '<p>Nada</p>'}</div>`;
+  return `<section class="swap" aria-label="O que muda em ${HEROES[hero].name}">${list(`${HEROES[hero].name} ganha`, '▲', gains)}${list('e perde', '▼', losses)}</section>`;
+}
+
 const box = () => document.getElementById('gear') as HTMLDialogElement;
 let redraw: (() => void) | null = null;
 let seen = '';
@@ -81,7 +106,8 @@ export function openArsenal(game: Game, hero: HeroId, slot: Slot, changed: () =>
     }
     const { item, hero: owner } = found, worn = save.gear[hero]?.[item.slot];
     const cost = upgradePrice(save, item), maxed = item.plus >= MAX_PLUS;
-    return `<div class="sheets">${sheet(item, hero, owner ? 'Em uso' : 'Na mochila', save.gear[item.hero ?? hero])}${!owner && worn && canWear(item, hero) ? sheet(worn, hero, 'Usando agora', save.gear[hero]) : ''}</div>
+    const wearer = item.hero ?? hero;
+    return `${!owner && save.levels[wearer] !== undefined ? swapBox(save, wearer, item) : ''}<div class="sheets">${sheet(item, hero, owner ? 'Em uso' : 'Na mochila', save.gear[item.hero ?? hero])}${!owner && worn && canWear(item, hero) ? sheet(worn, hero, 'Usando agora', save.gear[hero]) : ''}</div>
       <div class="acts">
         ${owner ? `<button type="button" id="g-off" ${save.bag.length >= BAG_SIZE ? 'disabled' : ''}>${save.bag.length >= BAG_SIZE ? 'Mochila cheia' : 'Tirar'}</button>` : `<button type="button" class="go" id="g-on" ${save.levels[item.hero ?? hero] === undefined ? 'disabled' : ''}>Equipar em ${HEROES[item.hero ?? hero].name}</button>`}
         <button type="button" id="g-plus" ${maxed || save.shards < cost ? 'disabled' : ''}>${maxed ? 'Aprimoramento máximo' : `Aprimorar <small>${shardsText(cost)}</small>`}</button>

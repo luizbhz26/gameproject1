@@ -1,0 +1,21 @@
+<!doctype html><meta charset="utf-8"><title>desenhando</title><link rel="stylesheet" href="/src/style.css"><div id="stage"></div>
+<script type="module">
+// Desenha a mesma luta com um tamanho e uma qualidade e para: ?fase=15&q=auto&w=912. Serve para comparar imagens.
+import { createGame, newSave, tick } from '/src/engine.ts';
+import { HERO_IDS } from '/src/data.ts';
+import { Stage } from '/src/view/stage.ts';
+let seed = 7; Math.random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+const q = new URLSearchParams(location.search), fase = Number(q.get('fase') ?? 15), host = document.getElementById('stage');
+host.style.width = `${q.get('w') ?? 912}px`;
+const game = createGame({ ...newSave(), stage: fase, maxStage: fase, bestStage: fase, levels: Object.fromEntries(HERO_IDS.map((h) => [h, fase * 3])), party: HERO_IDS.slice(0, 4) }, Math.random);
+const s = await Stage.create(host, game), { app } = s;
+app.ticker.stop();
+s.setQuality(q.get('q') ?? 'auto');
+const run = (n) => { for (let i = 0; i < n; i++) { if (i % 6 === 0) { tick(game); s.handle(game.events.splice(0)); } s.update(1 / 60); if (i % 20 === 0) app.renderer.render(app.stage); } };
+run(3);
+await new Promise((r) => setTimeout(r, 300));
+run(Number(q.get('n') ?? 190));
+if (q.get('muda')) { host.style.width = `${q.get('muda')}px`; await new Promise((r) => setTimeout(r, 300)); run(20); }
+app.renderer.render(app.stage);
+document.title = `ok ${app.canvas.width}x${app.canvas.height}`;
+</script>

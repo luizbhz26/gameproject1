@@ -15,6 +15,7 @@ import {
 } from './engine';
 import { describeMods } from './describe';
 import { compact, duration, wait as shortly } from './format';
+import { PARTS, isShown, tipFor, type Part } from './guide';
 import { makeIncome } from './income';
 import { FEATS } from './deeds';
 import { fallReport } from './fall';
@@ -44,7 +45,9 @@ const income = makeIncome();
 
 // ---------- Avisos ----------
 
-const banners: { html: string; death: boolean }[] = [];
+/** `big` cobre a cena: só para as viradas da história. O resto é uma tira no rodapé. */
+type Tone = 'big' | 'small' | 'death';
+const banners: { html: string; tone: Tone }[] = [];
 let bannerBusy = false;
 let bannerTimer = 0;
 
@@ -64,8 +67,8 @@ function drawSlots(card: Card, id: HeroId) {
 }
 
 /** `title` e `sub` vêm sempre dos dados do jogo, nunca de fora. */
-function banner(title: string, sub = '', death = false) {
-  if (banners.length < 3) banners.push({ html: `<div>${title}${sub ? `<small>${sub}</small>` : ''}</div>`, death });
+function banner(title: string, sub = '', tone: Tone = 'small') {
+  if (banners.length < 3) banners.push({ html: `<div>${title}${sub ? `<small>${sub}</small>` : ''}</div>`, tone });
   if (!bannerBusy) nextBanner();
 }
 
@@ -77,8 +80,8 @@ function nextBanner() {
   el.innerHTML = next.html;
   el.className = '';
   void el.offsetWidth; // reinicia a animação
-  el.className = next.death ? 'show death' : 'show';
-  bannerTimer = window.setTimeout(nextBanner, 2600);
+  el.className = `show ${next.tone}`;
+  bannerTimer = window.setTimeout(nextBanner, next.tone === 'small' ? 3400 : 2600);
 }
 
 /** `locked`: só sai pelos botões. `onClose` roda ao fechar, por qualquer caminho. */
@@ -177,6 +180,34 @@ function celebrate(card: Card, id: HeroId, level: number) {
 function setText(el: HTMLElement, text: string) { if (el.textContent !== text) el.textContent = text; }
 
 let drawMini: (() => void) | undefined;
+/** O que já está à vista. Uma parte que surge durante o jogo brilha por um instante. */
+const parts = new Map<Part, boolean>();
+const PLACES: Record<Part, () => HTMLElement[]> = {
+  talents: () => HERO_IDS.map((id) => cards[id].talents), gear: () => HERO_IDS.flatMap((id) => cards[id].slots), dismiss: () => HERO_IDS.map((id) => cards[id].party),
+  amount: () => [$('amount')], orders: () => [$('orders')], bonds: () => [$('bonds')], journal: () => [$('open-journal')], codex: () => [$('open-codex')], push: () => [$('push')],
+};
+const TIPS_OFF = 'gameproject1.semdicas';
+let tips = true;
+try { tips = !localStorage.getItem(TIPS_OFF); } catch { /* sem armazenamento */ }
+
+function guide() {
+  const { save } = game;
+  for (const part of PARTS) {
+    const on = isShown(save, part), was = parts.get(part);
+    if (on === was) continue;
+    parts.set(part, on);
+    for (const el of PLACES[part]()) { el.classList.toggle('later', !on); if (on && was === false) { el.classList.add('fresh'); setTimeout(() => el.classList.remove('fresh'), 4000); } }
+  }
+  const tip = tips ? tipFor(save, !$('gear-all').hidden, !$<HTMLButtonElement>('level-all').disabled) : null, box = $('tip');
+  if (box.dataset.v === (tip ? tip.id + (tip.hero ?? '') : '')) return;
+  box.dataset.v = tip ? tip.id + (tip.hero ?? '') : '';
+  document.querySelectorAll('.hint').forEach((e) => e.classList.remove('hint'));
+  box.hidden = !tip;
+  if (!tip) return;
+  setText(box.querySelector('span')!, tip.text);
+  ({ level: $('level-all'), gear: $('gear-all'), push: $('push'), talents: tip.hero && cards[tip.hero].talents, party: tip.hero && cards[tip.hero].party }[tip.on] || box).classList.add('hint');
+}
+
 const drawOrders = startOrders(game, () => { save(); refresh(); }, (html) => note('Ordens do grupo', html, [['Entendi', null]]));
 
 function refresh() {
@@ -239,6 +270,7 @@ function refresh() {
   }
   $('reserve-title').hidden = save.party.length === HERO_IDS.length;
 
+  guide();
   drawMini?.();
   drawOrders();
   const { trial } = game.battle, { zone, cycle, step } = placeOf(game);
@@ -312,20 +344,20 @@ function announce(events: GameEvent[]) {
   if (battle !== shownBattle) {
     shownBattle = battle;
     const { zone } = placeOf(game);
-    if (battle.trial) banner(TRIALS[battle.trial.id].name, TRIALS[battle.trial.id].rule);
-    else if (zone.name !== shownZone) banner((shownZone = zone.name));
+    if (battle.trial) banner(TRIALS[battle.trial.id].name, TRIALS[battle.trial.id].rule, 'big');
+    else if (zone.name !== shownZone) banner((shownZone = zone.name), '', 'big');
     // Avisa uma única vez, ao pisar na fase pela primeira vez.
     const danger = !battle.trial && game.save.pushing && game.save.stage === game.save.bestStage && battle.phase === 'march' && DANGERS.find((d) => d.stage === game.save.stage);
     if (danger && danger !== shownDanger) { shownDanger = danger; banner(danger.title, danger.text); }
     if (!trialsCalled && game.save.bestStage >= TRIAL_STAGE) { trialsCalled = true; banner('As provações se abrem', 'Os oito chefes esperam no Diário, cada um com uma regra nova.'); }
-    if (game.save.stage === REBIRTH_STAGE && !bellRung) { bellRung = true; banner('O sino toca', 'O grupo já pode renascer e guardar o que aprendeu.'); }
+    if (game.save.stage === REBIRTH_STAGE && !bellRung) { bellRung = true; banner('O sino toca', 'O grupo já pode renascer e guardar o que aprendeu.', 'big'); }
   }
   if (battle.phase !== shownPhase) {
     shownPhase = battle.phase;
     if (battle.phase === 'defeat') sound.play({ name: 'defeat' });
     if (battle.phase === 'defeat') {
       const wait = retryMinutes(game);
-      banner('As cinzas te chamam', battle.trial ? 'A provação espera. Perder aqui não custa nada.' : wait ? `O grupo recua e tenta de novo em ${RETRY_SECONDS / 60} minutos.` : 'O grupo recua. Fique mais forte e volte a avançar.', true);
+      banner('As cinzas te chamam', battle.trial ? 'A provação espera. Perder aqui não custa nada.' : wait ? `O grupo recua e tenta de novo em ${RETRY_SECONDS / 60} minutos.` : 'O grupo recua. Fique mais forte e volte a avançar.', 'death');
       if (!game.save.orders && !MINI) setTimeout(offerOrders, 2800);
     }
     const boss = battle.phase === 'victory' && battle.enemies[0].boss;
@@ -508,7 +540,7 @@ function askRebirth() {
       dawn.className = '';
       void dawn.offsetWidth;
       dawn.className = 'show';
-      banner('Vhar recomeça', `Vida ${game.save.rebirths + 1}. O fogo lembra.`);
+      banner('Vhar recomeça', `Vida ${game.save.rebirths + 1}. O fogo lembra.`, 'big');
       save();
       refresh();
       // Deixa ver o amanhecer antes de oferecer o Legado.
@@ -519,6 +551,7 @@ function askRebirth() {
 }
 const visitShrine = () => openShrine(game, () => { save(); refresh(); }, askRebirth);
 
+$('tip-off').onclick = () => { tips = false; try { localStorage.setItem(TIPS_OFF, '1'); } catch { /* sem armazenamento */ } guide(); };
 $('level-all').onclick = () => { levelParty(game, buyAmount ? buyAmount * game.save.party.length : undefined); save(); refresh(); };
 $('gear-all').onclick = () => { for (const id of game.save.party) equipBest(game, id); save(); refresh(); };
 // Clicar fora fecha as janelas. Os avisos ficam: neles, sair é uma resposta. O toque precisa começar e terminar fora.

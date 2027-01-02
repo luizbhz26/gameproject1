@@ -386,7 +386,7 @@ describe('renascimento', () => {
     rebirth(game);
     game.save.gold = 1e9;
     levelUp(game, 'knight', 9);
-    expect(game.save.talents.knight).toEqual({ t1: 5 });
+    expect(game.save.talents.knight).toEqual({ t1: 1, t2: 1, t3: 1, b1: 1, b2: 1 });
     levelUp(game, 'knight', 50);
     expect(game.save.talents.knight).toEqual(before);
     resetTalents(game, 'knight');

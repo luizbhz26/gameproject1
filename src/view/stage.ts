@@ -1,5 +1,5 @@
 // Palco em PixiJS: mostra a simulação, mas nunca a altera.
-import { Application, BitmapText, Container, Sprite, Texture, TilingSprite } from 'pixi.js';
+import { Application, BitmapText, Container, Filter, Sprite, Texture, TilingSprite } from 'pixi.js';
 import 'pixi.js/unsafe-eval';
 import { GROUND_Y, TILE, VIEW_H, VIEW_W, buildScene, type Layer, type Scene } from '../art/scenery';
 import { deathOf, leaps, movesOf, stabs, type Death, type Gesture } from '../art/moves';
@@ -309,6 +309,9 @@ const DARK = { color: 0, power: 0 };
 /** Quanto o chão de cada lugar espelha a luz. */
 const WET: Record<Scenery, number> = { ramparts: 1.3, swamp: 1.7, cathedral: 1.9, abyss: 0.9, frost: 1.2, grove: 1, crypt: 1.3, altar: 0.7 };
 
+
+// Cada filtro trabalha na densidade da tela. Com o padrão do Pixi (fixo em 1), uma cena a 2/3 sai recortada.
+Filter.defaultOptions.resolution = 'inherit';
 
 export class Stage {
   private readonly tex = makeTextures();
