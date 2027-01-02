@@ -67,16 +67,16 @@ export const tierMul = (tier: number) => 1.16 ** (tier - 1);
 
 export interface FoeDef { name: string; hp: number; dmg: number; speed: number; cd: number; range: number; human?: boolean; boss?: boolean; armor?: number; text: string }
 export const FOES = {
-  andarilho: { name: 'Andarilho', hp: 30, dmg: 5, speed: 17, cd: 1.4, range: 18, text: 'Lento, mas nunca vem só.' },
-  corredor: { name: 'Corredor', hp: 20, dmg: 4, speed: 46, cd: 0.9, range: 18, text: 'Chega antes do segundo tiro.' },
-  inchado: { name: 'Inchado', hp: 62, dmg: 8, speed: 12, cd: 2, range: 20, text: 'Estoura ao cair e fere quem está perto.' },
-  gritador: { name: 'Gritador', hp: 28, dmg: 3, speed: 15, cd: 1.6, range: 18, text: 'O grito chama mais andarilhos.' },
-  blindado: { name: 'Blindado', hp: 52, dmg: 7, speed: 14, cd: 1.5, range: 18, armor: 0.5, text: 'O colete segura metade do dano à distância.' },
-  saqueador: { name: 'Saqueador', hp: 42, dmg: 7, speed: 30, cd: 1.2, range: 22, human: true, text: 'Quer a sua mochila.' },
-  atirador: { name: 'Atirador', hp: 30, dmg: 6, speed: 22, cd: 1.7, range: 120, human: true, text: 'Atira de longe.' },
-  noiva: { name: 'A Noiva', hp: 210, dmg: 8, speed: 14, cd: 1.3, range: 24, boss: true, text: 'O cortejo inteiro ainda a segue.' },
-  acougueiro: { name: 'O Açougueiro', hp: 360, dmg: 17, speed: 12, cd: 2, range: 28, boss: true, text: 'Um golpe por vez. Basta.' },
-  patrulheiro: { name: 'O Patrulheiro', hp: 270, dmg: 12, speed: 16, cd: 1.5, range: 24, boss: true, armor: 0.5, text: 'Ainda guarda a rodovia.' },
+  andarilho: { name: 'Andarilho', hp: 30, dmg: 5, speed: 29, cd: 1.4, range: 18, text: 'Lento, mas nunca vem só.' },
+  corredor: { name: 'Corredor', hp: 20, dmg: 4, speed: 82, cd: 0.9, range: 18, text: 'Chega antes do segundo tiro.' },
+  inchado: { name: 'Inchado', hp: 62, dmg: 8, speed: 20, cd: 2, range: 20, text: 'Estoura ao cair e fere quem está perto.' },
+  gritador: { name: 'Gritador', hp: 28, dmg: 3, speed: 26, cd: 1.6, range: 18, text: 'O grito chama mais andarilhos.' },
+  blindado: { name: 'Blindado', hp: 52, dmg: 7, speed: 24, cd: 1.5, range: 18, armor: 0.5, text: 'O colete segura metade do dano à distância.' },
+  saqueador: { name: 'Saqueador', hp: 42, dmg: 7, speed: 51, cd: 1.2, range: 22, human: true, text: 'Quer a sua mochila.' },
+  atirador: { name: 'Atirador', hp: 30, dmg: 6, speed: 37, cd: 1.7, range: 120, human: true, text: 'Atira de longe.' },
+  noiva: { name: 'A Noiva', hp: 210, dmg: 8, speed: 24, cd: 1.3, range: 24, boss: true, text: 'O cortejo inteiro ainda a segue.' },
+  acougueiro: { name: 'O Açougueiro', hp: 360, dmg: 17, speed: 20, cd: 2, range: 28, boss: true, text: 'Um golpe por vez. Basta.' },
+  patrulheiro: { name: 'O Patrulheiro', hp: 270, dmg: 12, speed: 27, cd: 1.5, range: 24, boss: true, armor: 0.5, text: 'Ainda guarda a rodovia.' },
 } as const satisfies Record<string, FoeDef>;
 export type FoeId = keyof typeof FOES;
 export const BOSSES: FoeId[] = ['noiva', 'acougueiro', 'patrulheiro'];
@@ -132,7 +132,7 @@ export function towerDps(l: number) { return l ? 5 * 1.3 ** (l - 1) : 0; }
 export function farmRate(l: number) { return l ? 2.4 + 1.1 * l : 1.2; }
 export function beds(l: number) { return 4 + l; }
 export function cap(l: number) { return Math.round(80 * 1.5 ** l); }
-export function healRate(l: number) { return 0.007 * (1 + 0.6 * l); }
+export function healRate(l: number) { return 0.012 * (1 + 0.5 * l); }
 export function radioEvery(l: number) { return 720 / (1 + 0.35 * (l - 1)); }
 export const upgradeCost = (tier: number): Partial<Stock> => ({ sucata: Math.round(9 * 1.27 ** (tier - 1)), pecas: Math.round(2 * 1.34 ** (tier - 1)) });
 export const MOLOTOV_COST = 14;

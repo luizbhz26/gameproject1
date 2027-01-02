@@ -18,8 +18,18 @@ interface Look {
   pack: Ramp | null; vest: Ramp | null; apron: Ramp | null; cross: boolean; glasses: boolean; beard: boolean; sleeves: boolean;
   dead: boolean; belly: number; torn: number; seed: number; skirt: Ramp | null; weapon: WeaponId | 'cutelo' | null; scarf: Ramp | null; lean: number;
 }
-export type Anim = 'idle' | 'walk' | 'hit' | 'dead';
-export const FRAMES: Record<Anim, number> = { idle: 4, walk: 8, hit: 5, dead: 5 };
+export type Anim = 'idle' | 'walk' | 'run' | 'hit' | 'dead' | 'corpse';
+/** Em `corpse` cada quadro é uma pose diferente de corpo no chão. */
+export const FRAMES: Record<Anim, number> = { idle: 4, walk: 8, run: 8, hit: 5, dead: 5, corpse: 4 };
+/** Quanto o chão anda em um ciclo completo de passos, para o pé não deslizar. */
+export const STRIDE = { walk: 44, shamble: 31, run: 76 };
+interface Pose { arms: [number, number, number, number]; legs: [number, number, number, number]; prone: boolean }
+const POSES: Pose[] = [
+  { arms: [2.5, 3.0, -0.75, -0.35], legs: [0.1, 0.02, -0.3, 0.12], prone: false },
+  { arms: [-0.5, -1.1, 0.5, 1.3], legs: [0.75, -0.55, -0.08, 0], prone: false },
+  { arms: [3.3, 2.7, -1.0, -1.5], legs: [0.3, 0.1, -0.38, -0.5], prone: false },
+  { arms: [2.9, 3.4, 0.9, 2.1], legs: [0.28, -0.1, -0.2, 0.3], prone: true },
+];
 
 export function personLook(seed: number, job: Job, weapon: WeaponId | null): Look {
   const r = seeded(seed), any = <T>(l: readonly T[]) => l[Math.floor(r() * l.length)];
@@ -49,15 +59,17 @@ export function foeLook(foe: FoeId, seed: number): Look {
 }
 
 /** Folha de quadros: tamanho e ponto dos pés iguais em todos. */
-export const SIZE = (k: number) => ({ w: Math.ceil(76 * k), h: Math.ceil(66 * k), x: Math.round(32 * k), y: Math.ceil(66 * k) - 5 });
+export const SIZE = (k: number, lie = false) => (lie ? { w: Math.ceil(84 * k), h: Math.ceil(44 * k), x: Math.round(42 * k), y: Math.ceil(28 * k) } : { w: Math.ceil(76 * k), h: Math.ceil(66 * k), x: Math.round(32 * k), y: Math.ceil(66 * k) - 5 });
 
-export function drawFigure(l: Look, anim: Anim, frame: number): HTMLCanvasElement {
-  const { w, h, x: fx, y: fy } = SIZE(l.k), p = new Pix(w, h), k = l.k, noise = seeded(l.seed + 5);
+export function drawFigure(l: Look, anim: Anim, frame: number, flip = false): HTMLCanvasElement {
+  const lie = anim === 'corpse' ? POSES[frame % POSES.length] : null, moving = anim === 'walk' || anim === 'run', run = anim === 'run', sun = flip ? -0.5 : 0.5;
+  const { w, h, x: fx, y: fy } = SIZE(l.k, !!lie), p = new Pix(w, h), k = l.k, noise = seeded(l.seed + 5);
   const grain = Array.from({ length: 64 }, () => noise());
   const u = frame / FRAMES[anim], a = u * Math.PI * 2;
   // Queda: o corpo inteiro gira em torno dos pés.
-  const fall = anim === 'dead' ? [0.25, 0.75, 1.25, 1.5, 1.52][frame] : 0, cs = Math.cos(-fall), sn = Math.sin(-fall);
-  const R = (x: number, y: number): [number, number] => [fx + (x * cs - y * sn) * k + fall * 9 * k, fy + (x * sn + y * cs) * k - fall * 2.2 * k];
+  const fall = lie ? 1.53 : anim === 'dead' ? [0.25, 0.75, 1.25, 1.5, 1.52][frame] : 0, cs = Math.cos(-fall), sn = Math.sin(-fall);
+  const face = lie?.prone ? -1 : 1, flat = lie ? 2.6 * k : 0;
+  const R = (X: number, y: number): [number, number] => { const x = X * face; return [fx + (x * cs - y * sn) * k + fall * 9 * k, fy + (x * sn + y * cs) * k - fall * 2.2 * k + flat]; };
 
   /** Membro com volume: cápsula de raio variável, iluminada pela direita e por cima. */
   const limb = (x1: number, y1: number, r1: number, x2: number, y2: number, r2: number, c: Ramp, tear = 0) => {
@@ -65,7 +77,7 @@ export function drawFigure(l: Look, anim: Anim, frame: number): HTMLCanvasElemen
     for (let y = Math.floor(Math.min(ay, by) - m); y <= Math.max(ay, by) + m; y++) for (let x = Math.floor(Math.min(ax, bx) - m); x <= Math.max(ax, bx) + m; x++) {
       const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len)), r = ra + (rb - ra) * t, nx = (x - ax - dx * t) / r, ny = (y - ay - dy * t) / r, d = nx * nx + ny * ny;
       if (d > 1) continue;
-      const light = nx * 0.5 - ny * 0.55 + Math.sqrt(1 - d) * 0.45 + (bayer(x, y) - 0.5) * 0.16;
+      const light = nx * sun - ny * 0.55 + Math.sqrt(1 - d) * 0.45 + (bayer(x, y) - 0.5) * 0.16;
       let col = c;
       if (tear && grain[((x >> 1) * 7 + (y >> 1) * 13) & 63] < tear * 0.5) col = grain[((x >> 2) * 3 + (y >> 2) * 5) & 63] < 0.4 ? BLOOD : l.skin;
       p.set(x, y, col[light > 0.74 ? 3 : light > 0.3 ? 2 : light > -0.12 ? 1 : 0]);
@@ -74,15 +86,15 @@ export function drawFigure(l: Look, anim: Anim, frame: number): HTMLCanvasElemen
   const dot = (x: number, y: number, c: Color, s = 1) => { const [X, Y] = R(x, y), n = Math.max(1, Math.round(s * k)); p.rect(X - (n - 1) / 2, Y - (n - 1) / 2, n, n, c); };
   const line = (x1: number, y1: number, x2: number, y2: number, c: Color, t = 1) => { const [a1, b1] = R(x1, y1), [a2, b2] = R(x2, y2); p.line(a1, b1, a2, b2, c, Math.max(1, Math.round(t * k))); };
 
-  const z = l.dead, breath = anim === 'idle' ? Math.sin(a) * 0.6 : 0, bob = anim === 'walk' ? Math.abs(Math.sin(a)) * 1.3 : 0;
+  const z = l.dead, breath = anim === 'idle' ? Math.sin(a) * 0.6 : 0, bob = run ? Math.abs(Math.sin(a)) * 3 - 1.2 : moving ? Math.abs(Math.sin(a)) * 1.3 : 0;
   // Golpe: recua, avança no quadro do impacto e volta.
   const punch = anim === 'hit' ? [-0.5, 1, 0.75, 0.35, 0.1][frame] : 0;
-  const lean = l.lean + (anim === 'walk' ? 1.5 : 0) + punch * 2.5;
+  const lean = l.lean + (run ? 4.5 : moving ? 1.5 : 0) + punch * 2.5;
   const hip = { x: 0, y: -20 + bob - (z ? -1 : 0) }, chest = { x: lean * 0.75, y: hip.y - 13 - breath * 0.5 }, neck = { x: lean, y: hip.y - 16.5 - breath }, head = { x: lean + (z ? 3 : 1.2), y: neck.y - 5.2 + (z ? 1 : 0) };
 
   const leg = (phase: number, back: boolean) => {
-    const s = Math.sin(a + phase), c = Math.cos(a + phase), walk = anim === 'walk', amp = z ? 0.42 : 0.62;
-    const th = walk ? s * amp : back ? -0.2 : 0.2 + punch * 0.15, kn = walk ? th - Math.max(0, c) * (z ? 0.5 : 0.95) - 0.08 : th - (back ? 0.15 : 0.1);
+    const s = Math.sin(a + phase), c = Math.cos(a + phase), walk = moving, amp = run ? 0.92 : z ? 0.42 : 0.62;
+    const th = lie ? lie.legs[back ? 2 : 0] : walk ? s * amp : back ? -0.2 : 0.2 + punch * 0.15, kn = lie ? lie.legs[back ? 3 : 1] : walk ? th - Math.max(0, c) * (run ? 1.5 : z ? 0.5 : 0.95) - 0.08 : th - (back ? 0.15 : 0.1);
     const kx = hip.x + Math.sin(th) * 10 + (back ? -1 : 1), ky = hip.y + Math.cos(th) * 10, ax = kx + Math.sin(kn) * 9, ay = Math.min(-1.5, ky + Math.cos(kn) * 9);
     const c1: Ramp = back ? [l.pants[0], l.pants[0], l.pants[1], l.pants[2]] : l.pants;
     limb(hip.x + (back ? -1 : 1), hip.y, 3.8, kx, ky, 2.9, c1, l.torn); limb(kx, ky, 2.8, ax, ay, 2.1, c1, l.torn);
@@ -91,11 +103,12 @@ export function drawFigure(l: Look, anim: Anim, frame: number): HTMLCanvasElemen
   const arm = (back: boolean): [number, number, number] => {
     const sx = chest.x + (back ? 1.5 : -1), sy = chest.y - 1.5, gun = l.weapon && ['pistola', 'besta', 'espingarda', 'rifle'].includes(l.weapon);
     let sh: number, el: number;
-    const sw = anim === 'walk' ? Math.sin(a + (back ? 0 : Math.PI)) * 0.5 : 0;
-    if (z && !l.weapon) { sh = 1.25 + (back ? 0.2 : -0.1) + Math.sin(a + (back ? 1 : 0)) * 0.12 + punch * 0.5; el = sh + 0.35 - punch * 0.3; }
-    else if (gun) { const up = anim === 'walk' ? 0.35 : 0; sh = (back ? 1.35 : 0.85) - up - punch * 0.12; el = (back ? 1.6 : 1.75) - up * 0.7 - punch * 0.08; }
+    const sw = moving ? Math.sin(a + (back ? 0 : Math.PI)) * (run ? 0.95 : 0.5) : 0;
+    if (lie) { sh = lie.arms[back ? 0 : 2]; el = lie.arms[back ? 1 : 3]; }
+    else if (z && !l.weapon) { sh = 1.25 + (back ? 0.2 : -0.1) + Math.sin(a + (back ? 1 : 0)) * 0.12 + punch * 0.5; el = sh + 0.35 - punch * 0.3; }
+    else if (gun) { const up = run ? 0.5 + Math.sin(a * 2) * 0.08 : moving ? 0.35 : 0; sh = (back ? 1.35 : 0.85) - up - punch * 0.12; el = (back ? 1.6 : 1.75) - up * 0.7 - punch * 0.08; }
     else if (l.weapon && !back) { sh = anim === 'hit' ? [3.0, 1.5, 1.0, 0.8, 0.6][frame] : 0.35 + sw * 0.4; el = anim === 'hit' ? [3.5, 1.4, 0.7, 0.9, 1.2][frame] : 1.5 + sw * 0.3; }
-    else { sh = 0.1 + sw; el = sh + 0.55; }
+    else { sh = 0.1 + sw; el = sh + (run ? 1.25 : 0.55); }
     const ex = sx + Math.sin(sh) * 7.5, ey = sy + Math.cos(sh) * 7.5, hx = ex + Math.sin(el) * 7, hy = ey + Math.cos(el) * 7;
     const shade = (c: Ramp): Ramp => (back ? [c[0], c[0], c[1], c[2]] : c);
     limb(sx, sy, 2.9, ex, ey, 2.2, shade(l.top), l.torn);
@@ -109,7 +122,7 @@ export function drawFigure(l: Look, anim: Anim, frame: number): HTMLCanvasElemen
   leg(Math.PI, true);
   if (!l.skirt) leg(0, false);
   limb(hip.x, hip.y, 4.3, chest.x, chest.y, 5.2, l.top, l.torn);
-  if (l.skirt) for (let i = -2; i <= 2; i++) limb(hip.x, hip.y - 2, 4, hip.x + i * 3.6 + (anim === 'walk' ? Math.sin(a + i) : 0), -2, 2.8, i % 2 ? [l.skirt[0], l.skirt[1], l.skirt[1], l.skirt[2]] : l.skirt, l.torn);
+  if (l.skirt) for (let i = -2; i <= 2; i++) limb(hip.x, hip.y - 2, 4, hip.x + i * 3.6 + (moving ? Math.sin(a + i) * (run ? 2 : 1) : 0), -2, 2.8, i % 2 ? [l.skirt[0], l.skirt[1], l.skirt[1], l.skirt[2]] : l.skirt, l.torn);
   if (l.belly) limb(hip.x + 2.5, hip.y - 3, 4 + l.belly * 0.72, chest.x + 1.5, chest.y + 4, 3.5 + l.belly * 0.5, l.torn > 0.3 ? l.skin : l.top, l.torn > 0.3 ? 0.12 : 0);
   if (!l.skirt && !l.belly) line(hip.x - 4, hip.y - 1, hip.x + 4, hip.y - 1, LEATHER[0], 1.4);
   if (l.vest) { limb(hip.x + 0.4, hip.y - 4, 4.8, chest.x + 0.2, chest.y + 1, 5.5, l.vest); for (const i of [0, 1]) { dot(chest.x - 1 + i * 4, chest.y + 7, l.vest[3], 2); dot(chest.x - 1 + i * 4, chest.y + 8.5, l.vest[0], 2); } line(chest.x - 3, chest.y + 2.5, chest.x + 4, chest.y + 2.5, l.vest[3]); }
@@ -125,7 +138,7 @@ export function drawFigure(l: Look, anim: Anim, frame: number): HTMLCanvasElemen
   limb(head.x - 0.4, head.y - 1, 4.9, head.x + 0.8, head.y + 1.6, 3.7, l.skin);
   dot(head.x + 4.8, head.y + 0.4, l.skin[2], 1.4);
   const mouth = z && (anim === 'hit' || l.seed % 2 === 0);
-  if (z) { dot(head.x + 2.4, head.y - 0.9, 0x1a1015, 2); dot(head.x + 2.8, head.y - 0.9, 0xf4e27a); if (mouth) { dot(head.x + 2.8, head.y + 3.2, 0x3a0d12, 2.6); dot(head.x + 2, head.y + 2.2, 0xd8d0b0); } else line(head.x + 1.5, head.y + 3, head.x + 4, head.y + 3, 0x3a0d12); dot(head.x - 1, head.y + 2.4, BLOOD[1], 1.5); dot(head.x + 3, head.y + 5, BLOOD[1]); }
+  if (z) { dot(head.x + 2.4, head.y - 0.9, 0x1a1015, 2); if (!lie) dot(head.x + 2.8, head.y - 0.9, 0xf4e27a); if (mouth) { dot(head.x + 2.8, head.y + 3.2, 0x3a0d12, 2.6); dot(head.x + 2, head.y + 2.2, 0xd8d0b0); } else line(head.x + 1.5, head.y + 3, head.x + 4, head.y + 3, 0x3a0d12); dot(head.x - 1, head.y + 2.4, BLOOD[1], 1.5); dot(head.x + 3, head.y + 5, BLOOD[1]); }
   else { dot(head.x + 2.7, head.y - 0.6, 0x17121a, 1.3); line(head.x + 1.6, head.y - 2.1, head.x + 3.8, head.y - 2, l.hair[0]); if (!l.scarf || l.hat === 'nada') line(head.x + 2, head.y + 2.9, head.x + 3.4, head.y + 2.9, l.skin[0]); dot(head.x - 1, head.y + 0.6, l.skin[1], 1.6); }
   if (l.beard) { limb(head.x + 0.6, head.y + 3.4, 2.4, head.x + 2.5, head.y + 3.8, 1.9, l.hair); dot(head.x + 3, head.y + 2.6, l.skin[0]); }
   if (l.cut < 4 || l.hat !== 'nada') {
@@ -147,8 +160,8 @@ export function drawFigure(l: Look, anim: Anim, frame: number): HTMLCanvasElemen
 
   if (!l.skirt && anim !== 'dead') { /* a perna da frente já está atrás do tronco */ }
   const draw = (hx: number, hy: number, el: number) => {
-    const W = l.weapon; if (!W) return;
-    const ang = W === 'pistola' || W === 'rifle' || W === 'espingarda' || W === 'besta' ? 1.57 - (anim === 'walk' ? 0.35 : 0) + (punch > 0 ? punch * 0.14 : 0) : el + 1.35 - (anim === 'hit' && frame > 0 ? 0.9 : 0);
+    const W = l.weapon; if (!W || lie) return;
+    const ang = W === 'pistola' || W === 'rifle' || W === 'espingarda' || W === 'besta' ? 1.57 - (run ? 0.5 : moving ? 0.35 : 0) + (punch > 0 ? punch * 0.14 : 0) : el + 1.35 - (anim === 'hit' && frame > 0 ? 0.9 : 0);
     const dx = Math.sin(ang), dy = Math.cos(ang), at = (d: number, side = 0): [number, number] => [hx + dx * d + dy * side, hy + dy * d - dx * side];
     const seg = (a1: number, b1: number, c: Ramp, r: number, side = 0) => { const [x1, y1] = at(a1, side), [x2, y2] = at(b1, side); limb(x1, y1, r, x2, y2, r, c); };
     if (W === 'pistola') { seg(0, 6, DARK, 1.1, 1); seg(0, 0.4, DARK, 1.3, -0.6); dot(...at(5, 1.6), STEEL[2]); }
@@ -164,24 +177,47 @@ export function drawFigure(l: Look, anim: Anim, frame: number): HTMLCanvasElemen
   const probe = { w: l.weapon };
   if (probe.w) { const keep = p.data.slice(); const [hx, hy, el] = arm(false); p.data.set(keep); draw(hx, hy, el); }
   arm(false);
-  p.outline(LINE);
+  if (lie && (z || l.scarf)) wounds(p, l.seed + frame);
+  rim(p, flip);
   return p.flush();
+}
+
+/** Feridas e sujeira de quem caiu, e a cor mais apagada. */
+function wounds(p: Pix, seed: number) {
+  const r = seeded(seed * 31 + 7), { data, w, h } = p, spots = Array.from({ length: 4 }, () => [r() * w, h * (0.6 + r() * 0.35), 1.6 + r() * 2.6]);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x, v = data[i]; if (!v) continue;
+    let c = ((v & 255) << 16) | (v & 0xff00) | ((v >> 16) & 255);
+    c = mix(c, 0x2a2430, 0.22);
+    if (spots.some(([a, b, s]) => Math.hypot(x - a, (y - b) * 1.3) < s)) c = mix(c, 0x7a1418, 0.72);
+    p.set(x, y, c);
+  }
+}
+/** Contorno que puxa a cor vizinha: escuro na sombra, mais claro no lado da luz. */
+function rim(p: Pix, flip: boolean) {
+  const { data, w, h } = p, out: [number, Color][] = [], back = (v: number) => ((v & 255) << 16) | (v & 0xff00) | ((v >> 16) & 255), d = flip ? -1 : 1;
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x; if (data[i]) continue;
+    const lit = data[i - d] || data[i + w], dark = data[i + d] || data[i - w];
+    if (lit || dark) out.push([i, mix(back(lit || dark), LINE, lit && !dark ? 0.7 : 0.88)]);
+  }
+  for (const [i, c] of out) p.set(i % w, (i / w) | 0, c);
 }
 
 const cache = new Map<string, HTMLCanvasElement>();
 export interface Sprite { look: Look; key: string }
 export const personSprite = (seed: number, job: Job, weapon: WeaponId | null): Sprite => ({ look: personLook(seed, job, weapon), key: `p${seed}${job}${weapon}` });
 export const foeSprite = (foe: FoeId, seed: number): Sprite => ({ look: foeLook(foe, seed), key: `f${foe}${seed}` });
-export function frameOf(s: Sprite, anim: Anim, frame: number, white = false): HTMLCanvasElement {
-  const key = `${s.key}|${anim}${frame}${white ? 'w' : ''}`;
+export function frameOf(s: Sprite, anim: Anim, frame: number, white = false, flip = false): HTMLCanvasElement {
+  const key = `${s.key}|${anim}${frame}${white ? 'w' : ''}${flip ? 'f' : ''}`;
   let c = cache.get(key);
   if (!c) {
     if (white) {
-      const base = frameOf(s, anim, frame);
+      const base = frameOf(s, anim, frame, false, flip);
       c = document.createElement('canvas'); c.width = base.width; c.height = base.height;
       const g = c.getContext('2d')!; g.drawImage(base, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = '#fff3d6'; g.fillRect(0, 0, c.width, c.height);
-    } else c = drawFigure(s.look, anim, frame);
-    if (cache.size > 2600) cache.clear();
+    } else c = drawFigure(s.look, anim, frame, flip);
+    if (cache.size > 3200) cache.clear();
     cache.set(key, c);
   }
   return c;

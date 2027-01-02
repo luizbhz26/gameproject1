@@ -3,7 +3,7 @@ import {
   BUILDS, FOES, GOAL_KM, JOBS, MAX_PARTY, MOLOTOV_COST, RADIO, RES, RES_NAME, SKIES, TRAITS, WEAPONS, beds, buildCost, cap, farmRate, fenceMax, healRate, radioEvery, tierMul, upgradeCost,
   type Bonus, type Build, type FoeDef, type FoeId, type Res, type Stock, type Task, type WeaponDef,
 } from './data';
-import { alliesLeft, burn, foesLeft, step, type Battle, type Ctx, type Ev, type Tone, type Unit, FENCE_X, LANES } from './battle';
+import { RUN, advance, alliesLeft, burn, foesLeft, step, type Battle, type Ctx, type Ev, type Tone, type Unit, FENCE_X, LANES } from './battle';
 import { foeScale, makeCamp, makeOffer, makePerson, makeRoutes, makeStage, makeStranger, makeWeapon, pick, type Camp, type Person, type Rng, type Secret, type Stage, type Stranger, type Weapon } from './gen';
 
 export const PACKED = ['comida', 'municao', 'remedio', 'molotov'] as const;
@@ -23,7 +23,7 @@ export interface State {
   secrets: Record<number, { kind: Secret; in: number }>; signal: number; radio: number; goal: number; log: Log[]; kills: number; fallen: number;
 }
 
-export const WALK = 3.4, STOP = 2.3, BACK = 14;
+export const WALK = 1.5, STOP = 1, BACK = 5.5;
 export const RAID_EVERY = 330, WARN = 60;
 const zero = (): Stock => ({ comida: 0, sucata: 0, municao: 0, remedio: 0, pecas: 0, molotov: 0 });
 const rngOf = (s: State): Rng => () => {
@@ -57,7 +57,7 @@ export function bonus(p: Person, k: keyof Bonus): number { return ((JOBS[p.job].
 export const maxHp = (p: Person) => 75 * 1.08 ** (p.level - 1) * bonus(p, 'hp');
 const gun = (p: Person): WeaponDef => WEAPONS[p.weapon?.type ?? 'faca'];
 export const damage = (p: Person) => (p.weapon ? gun(p).dmg * tierMul(p.weapon.tier) : 4) * 1.05 ** (p.level - 1) * bonus(p, 'fight');
-export const xpNeed = (level: number) => Math.round(26 * 1.32 ** (level - 1));
+export const xpNeed = (level: number) => Math.round(13 * 1.29 ** (level - 1));
 export const away = (s: State, p: Person) => !!s.trip?.members.includes(p.id);
 export const partyOf = (s: State) => s.people.filter((p) => p.task === 'busca');
 export const bagCap = (s: State, ids: number[]) => s.people.reduce((a, p) => a + (ids.includes(p.id) ? 20 + 3 * p.level : 0), 25);
@@ -210,6 +210,8 @@ export function upgrade(s: State, who: number): string | null {
   w.tier++;
   return null;
 }
+/** Marca um inimigo para o grupo concentrar os golpes. */
+export function markFoe(s: State, camp: boolean, id: number) { const b = camp ? s.raid.battle : s.trip?.battle; if (b) b.mark = b.mark === id ? undefined : id; }
 export const weaponScore = (w: Weapon) => { const d: WeaponDef = WEAPONS[w.type]; return ((d.dmg * tierMul(w.tier)) / d.cd) * (d.range > 40 ? 1.2 : 1) * (1 + ((d.hits ?? 1) - 1) * 0.25); };
 /** Melhor arma para cada um, começando pelo grupo de busca. */
 export function armAll(s: State) {
@@ -322,7 +324,7 @@ function arrive(s: State, t: Trip, out: Ev[]) {
   if (node.kind === 'horda') {
     const b: Battle = { km, units: [], queue: [], t: 0, camp: false, next: 1 };
     formation(team.filter((p) => p.hp > 0)).forEach((p, i) => allyUnit(b, p, 122 - i * 27, i % LANES));
-    b.queue = node.foes.map((foe, i) => ({ foe, at: i * 1.1 }));
+    b.queue = node.foes.map((foe, i) => ({ foe, at: i * 0.45 }));
     t.battle = b; t.phase = 'fight';
     if (node.foes.some((f) => (FOES[f] as FoeDef).boss)) out.push({ t: 'scene', what: 'boss' });
     return;
@@ -388,10 +390,11 @@ function finishNode(s: State, t: Trip, out: Ev[]) {
 function tickTrip(s: State, dt: number, out: Ev[]) {
   const t = s.trip!;
   t.t += dt;
-  if (t.phase === 'walk') { t.dist += 40 * dt; if (t.t >= WALK) { t.t = 0; arrive(s, t, out); } }
+  if (t.phase === 'walk') { t.dist += RUN * dt; if (t.t >= (t.stage.nodes[t.node].kind === 'horda' ? 0.5 : WALK)) { t.t = 0; arrive(s, t, out); } }
   else if (t.phase === 'stop') { if (t.t >= STOP) finishNode(s, t, out); }
   else if (t.phase === 'fight') {
     const b = t.battle!, n = out.length;
+    t.dist += advance(b, dt);
     step(b, dt, ctxOf(s, out, false));
     if (s.orders.fire && t.pack.molotov > 0 && b.units.filter((u) => u.side && u.hp > 0 && u.x < 260).length >= 4) throwFire(s, out, false);
     sync(s, b); learn(s, out, n, t.stage.km);
@@ -406,7 +409,7 @@ function tickTrip(s: State, dt: number, out: Ev[]) {
       recall(s, 'O grupo caiu.');
     } else if (!foesLeft(b)) finishNode(s, t, out);
   } else {
-    t.dist -= 70 * dt;
+    t.dist -= RUN * 1.25 * dt;
     if (t.t < BACK) return;
     for (const r of RES) gain(s, r, t.bag[r] + ((t.pack as Partial<Stock>)[r] ?? 0));
     s.stash.push(...t.weapons);
@@ -427,7 +430,7 @@ function startRaid(s: State, out: Ev[]) {
   const camp = enemy.length && s.raid.won > 1 && r() < 0.35 ? pick(r, enemy) : null;
   const pool: FoeId[] = camp ? ['saqueador', 'saqueador', 'atirador'] : ['andarilho', 'andarilho', 'andarilho', 'corredor', ...(power > 4 ? (['inchado', 'blindado'] as const) : []), ...(power > 7 ? (['gritador', 'corredor'] as const) : [])];
   const n = Math.min(camp ? 9 : 18, Math.round((camp ? 3 : 4) + power * 0.55));
-  b.queue = Array.from({ length: n }, (_, i) => ({ foe: pick(r, pool), at: 1 + i * (camp ? 1.2 : 1.7) }));
+  b.queue = Array.from({ length: n }, (_, i) => ({ foe: pick(r, pool), at: 0.5 + i * (camp ? 0.7 : 0.9) }));
   formation(defenders(s)).forEach((p, i) => allyUnit(b, p, FENCE_X - 34 - i * 17, i % LANES, bonus(p, 'guard')));
   for (const c of s.camps) if (stance(c) === 'Aliado') {
     const k = foeScale(power);

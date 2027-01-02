@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { BUILD_IDS, PLACES, RES, WEAPONS, beds, buildCost, fenceMax } from '../src/data';
 import type { Ev } from '../src/battle';
-import { GOALS, answer, away, build, catchUp, depart, dismiss, equip, limit, newGame, recall, setTask, tick, trade, type State } from '../src/engine';
+import { RUN } from '../src/battle';
+import { markFoe, GOALS, answer, away, build, catchUp, depart, dismiss, equip, limit, newGame, recall, setTask, tick, trade, type State } from '../src/engine';
 import { makeCamp, makeRoutes, makeStage, makeStranger, seeded } from '../src/gen';
 import { pack, parse, encode, decode } from '../src/save';
 
@@ -11,6 +12,26 @@ const sane = (s: State) => {
   for (const p of s.people) expect(p.hp >= 0 && p.hp <= 1.0001 && Number.isFinite(p.xp)).toBe(true);
   expect(s.fence >= 0 && s.fence <= fenceMax(s.builds.cerca) + 0.001).toBe(true);
 };
+
+describe('ritmo e luta', () => {
+  it('a primeira luta começa em menos de um segundo e o chão anda junto com o grupo', () => {
+    const s = newGame(5); expect(depart(s)).toBeFalsy();
+    run(s, 0.8, 0.05); expect(s.trip!.phase).toBe('fight');
+    const b = s.trip!.battle!, d = s.trip!.dist, u = b.units.find((x) => x.foe)!, x = u.x; expect(b.run).toBe(true);
+    tick(s, 0.05, []);
+    expect(s.trip!.dist - d).toBeCloseTo(RUN * 0.05); expect(u.x).toBeLessThan(x - RUN * 0.05 + 0.01);
+  });
+  it('o alvo marcado recebe os golpes de quem o alcança, e a marca sai quando ele cai', () => {
+    const s = newGame(5); depart(s); run(s, 0.8, 0.05);
+    const b = s.trip!.battle!; for (let i = 0; i < 400 && b.units.filter((u) => u.foe && u.hp > 0).length < 2; i++) tick(s, 0.05, []);
+    const far = b.units.filter((u) => u.foe && u.hp > 0).sort((p, q) => q.x - p.x)[0], near = b.units.filter((u) => u.foe && u.hp > 0)[0];
+    for (const u of [far, near]) { u.x = 240; u.hp = u.max = 500; } far.x = 244;
+    const gun = b.units.find((u) => u.side === 0)!; gun.range = 300; gun.wait = 0;
+    markFoe(s, false, far.id); const out: Ev[] = []; tick(s, 0.05, out);
+    expect(out.some((e) => e.t === 'hit' && e.from === gun.id && e.to === far.id)).toBe(true);
+    far.hp = 0; tick(s, 0.05, []); expect(b.mark).toBeUndefined();
+  });
+});
 
 describe('estrada', () => {
   it('a mesma semente dá a mesma estrada, e sementes diferentes dão outras', () => {

@@ -22,6 +22,7 @@ Com `npm run dev` ligado, `/dev/arte.html` mostra os personagens e `/dev/cenas.h
 | `src/engine.ts` | Acampamento, viagem, invasões, ações do jogador e tempo fora (até 8 horas) |
 | `src/art/` | Pixel art por código: personagens (`figures`) e cenários (`scene`) |
 | `src/view.ts` | Palco animado; só lê o estado |
+| `src/post.ts` | Luz em WebGL: brilho, poças, raios de sol, névoa e cor; sem WebGL o jogo cai no Canvas 2D |
 | `src/audio.ts` | Sons calculados na hora |
 | `src/main.ts` | Interface e laço do jogo |
 | `src/save.ts` | Progresso no navegador e código para levar a outro aparelho |

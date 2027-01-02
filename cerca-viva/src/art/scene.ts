@@ -61,6 +61,24 @@ export function far(w: number, kind: Sky, seed: number): HTMLCanvasElement {
   return p.flush();
 }
 
+/** Quarteirão do fundo: telhados e copas, entre a cidade distante e as fachadas. */
+export function mid(w: number, kind: Sky, seed: number): HTMLCanvasElement {
+  const p = new Pix(w, H, true), m = MOODS[kind], r = seeded(seed + 6), base = mix(m.haze, m.shade, 0.5);
+  for (let x = -10; x < w;) {
+    if (r() < 0.34) { // copas
+      const n = 3 + Math.floor(r() * 4); for (let i = 0; i < n; i++) { const cx = x + i * 11, cy = GROUND - 26 - r() * 22, cr = 10 + r() * 8; p.disc(cx, cy, cr, (i2, j) => mix(mix(base, 0x2f5a38, 0.4), m.light, (j < cy - cr * 0.35 && i2 > cx - 2 ? 0.2 : 0) + bayer(i2, j) * 0.08)); p.rect(cx - 8, cy, 17, GROUND - cy + 2, mix(mix(base, 0x2f5a38, 0.4), m.shade, 0.18)); }
+      x += n * 11 + 6; continue;
+    }
+    const bw = 30 + r() * 34, bh = 30 + r() * 52, top = GROUND - bh, c = mix(base, [0xa8705a, 0x8f9a8a, 0xb09a78, 0x6f8590][Math.floor(r() * 4)], 0.3);
+    for (let y = Math.round(top); y < GROUND + 2; y++) for (let i = 0; i < bw; i++) p.set(x + i, y, mix(c, m.haze, Math.min(0.5, Math.floor(((y - top) / bh) * 4 + bayer(x + i, y)) / 9)));
+    p.rect(x + bw - 3, top, 3, bh, mix(c, m.light, 0.25)); p.rect(x, top, 2, bh, mix(c, m.shade, 0.35));
+    if (r() < 0.5) p.poly([x - 3, top, x + bw * 0.5, top - 11, x + bw + 3, top], (_a, _b, u) => mix(mix(base, 0x9a4a38, 0.4), m.light, Math.max(0, u) * 0.25)); else { p.rect(x - 1, top - 2, bw + 2, 3, mix(c, m.light, 0.18)); if (r() < 0.5) { p.rect(x + bw * 0.3, top - 15, 1, 13, mix(c, m.shade, 0.5)); p.rect(x + bw * 0.3 - 4, top - 13, 9, 1, mix(c, m.shade, 0.5)); } }
+    for (let y = top + 7; y < GROUND - 12; y += 11) for (let i = 5; i < bw - 7; i += 9) p.rect(x + i, y, 4, 5, m.lamps && r() < 0.06 ? 0xe8a850 : mix(c, m.shade, 0.42));
+    x += bw + r() * 12;
+  }
+  return p.flush();
+}
+
 type Paint = { p: Pix; m: Mood; r: () => number; dark: (c: Color, k?: number) => Color };
 /** Mato que tomou conta: tufos com pontas claras. */
 function weeds(q: Paint, x: number, y: number, w: number, h: number, c = 0x55703a) {
@@ -178,8 +196,20 @@ export function road(w: number, kind: Sky, seed: number, cars = true): HTMLCanva
   for (let x = 0; x < w; x += 64) for (let j = 0; j < 4; j++) for (let i = 0; i < 34; i++) if (r() > 0.13) p.set(x + i - j, GROUND + 26 + j, dark(j ? 0xd8a838 : 0xf0cc68));
   for (let i = 0; i < w / 42; i++) { let x = r() * w, y = GROUND + 12 + r() * 46; for (let j = 0; j < 26; j++) { p.set(x, y, dark(0x1c1e24)); x += 1; y += Math.round((r() - 0.5) * 2.4); y = Math.max(GROUND + 9, y); } if (r() < 0.5) weeds(q, x - 6, y, 9, 6); }
   for (let i = 0; i < w / 60; i++) { const x = r() * w, y = GROUND + 12 + r() * 44, k = r(); if (k < 0.35) { for (let j = 0; j < 14; j++) p.rect(x + r() * 13 - 6, y + r() * 4 - 2, 1 + r() * 4, 1, dark(0x5f1c1c)); } else if (k < 0.7) { p.rect(x, y, 5, 3, dark(0xd8d0b8)); p.rect(x + 1, y + 1, 3, 1, dark(0x8a8a80)); } else { p.rect(x, y - 2, 3, 4, dark(0xb8452e)); p.rect(x, y - 2, 3, 1, dark(0xe8e0c8)); } }
+  if (cars) for (let x = 20 + r() * 50; x < w - 30; x += 70 + r() * 90) litter(q, Math.round(x), GROUND + 5);
   if (cars) for (let x = 60 + r() * 80; x < w - 80; x += 190 + r() * 150) car(q, Math.round(x), GROUND + 15, r() < 0.45 ? 1 : 0, [0x4f8a8c, 0xc9a03a, 0xa8402f, 0xd6cba8, 0x5a7a4a][Math.floor(r() * 5)]);
   return p.flush();
+}
+/** O que sobrou na calçada: lixeiras, pneus, cones, carrinhos e placas. */
+function litter(q: Paint, x: number, y: number) {
+  const { p, r, dark } = q, k = Math.floor(r() * 6);
+  if (k === 0) { p.rect(x, y - 15, 11, 15, dark(0x2f6f5a)); p.rect(x + 8, y - 15, 3, 15, dark(0x5fa888)); p.rect(x - 1, y - 17, 13, 3, dark(0x234a3e)); p.disc(x - 4, y - 3, 4, dark(0x1f2226)); p.set(x - 3, y - 5, dark(0x6a7074)); }
+  if (k === 1) for (let i = 0; i < 3; i++) { p.rect(x - i % 2, y - 5 - i * 5, 15, 5, dark(0x1c1d22)); p.rect(x + 1 - i % 2, y - 5 - i * 5, 13, 1, dark(0x565b62)); p.rect(x + 11, y - 4 - i * 5, 3, 3, dark(0x3a3e45)); }
+  if (k === 2) for (const i of [0, 13]) { p.poly([x + i, y, x + 3 + i, y - 12, x + 5 + i, y - 12, x + 8 + i, y], (_a, b) => dark((b - y + 12) % 7 < 3 ? 0xe8662c : 0xf0ead8)); p.rect(x - 1 + i, y - 1, 11, 2, dark(0xb84a1e)); }
+  if (k === 3) { p.line(x, y - 15, x + 3, y - 6, dark(0xa8b4b4)); p.rect(x + 2, y - 14, 15, 8, dark(0x6f7c80)); for (let i = 0; i < 15; i += 3) p.rect(x + 2 + i, y - 14, 1, 8, dark(0xc3cfd0)); p.rect(x + 2, y - 14, 15, 1, dark(0xd8402c)); p.rect(x + 3, y - 5, 13, 1, dark(0xa8b4b4)); for (const i of [4, 14]) p.disc(x + i, y - 2, 1.6, dark(0x1c1d22)); }
+  if (k === 4) { p.rect(x + 4, y - 38, 2, 38, dark(0x8d9690)); p.poly([x - 4, y - 42, x + 5, y - 51, x + 14, y - 42, x + 5, y - 33], dark(0x1f1c14)); p.poly([x - 2, y - 42, x + 5, y - 49, x + 12, y - 42, x + 5, y - 35], dark(0xf2c230)); p.rect(x + 4, y - 46, 2, 5, dark(0x1f1c14)); p.rect(x + 4, y - 39, 2, 2, dark(0x1f1c14)); }
+  if (k === 5) { p.rect(x, y - 9, 7, 9, dark(0xc43d2c)); p.rect(x + 5, y - 9, 2, 9, dark(0xf07a5a)); p.disc(x + 3, y - 10, 3, dark(0xc43d2c)); p.rect(x - 2, y - 7, 11, 2, dark(0x8a2418)); }
+  weeds(q, x - 3, y + 1, 18, 5);
 }
 /** Primeiro plano em silhueta, para dar profundidade. */
 export function front(w: number, kind: Sky, seed: number): HTMLCanvasElement {
@@ -192,12 +222,12 @@ export function front(w: number, kind: Sky, seed: number): HTMLCanvasElement {
 
 // ---------- Acampamento ----------
 
-export const CAMP_W = 480;
+export const CAMP_W = 560;
 export interface CampArt { builds: Record<'cerca' | 'torre' | 'horta' | 'dormitorio' | 'deposito' | 'oficina' | 'enfermaria' | 'radio', number>; fence: number; kind: Sky }
 /** O posto desenhado conforme as obras: cada nível deixa marca visível. */
 export function camp({ builds: b, kind }: CampArt): HTMLCanvasElement {
   const p = new Pix(CAMP_W, H), m = MOODS[kind], r = seeded(7), dark = (c: Color, k = 1) => mix(mix(c, m.haze, 0.08 * k), m.shade, m.tint * k), q: Paint = { p, m, r, dark };
-  tree(q, 128, GROUND, 1.5); tree(q, 372, GROUND - 2, 1.1); tree(q, 445, GROUND, 1.5); weeds(q, 350, GROUND + 1, 130, 11);
+  tree(q, 128, GROUND, 1.5); tree(q, 372, GROUND - 2, 1.1); tree(q, 445, GROUND, 1.5); tree(q, 520, GROUND - 1, 1.3); weeds(q, 350, GROUND + 1, 210, 11); car(q, 462, GROUND + 4, 1, 0x6a7a5a);
   // Loja do posto (depósito)
   wall(q, 136, GROUND - 46, 82, 46, 0xd9d2b8); p.rect(133, GROUND - 53, 88, 9, dark(0x1f6b4c)); p.rect(133, GROUND - 53, 88, 1, dark(0x6fb890)); p.rect(133, GROUND - 46, 88, 2, dark(0xe8b92e));
   text(p, 'CONVENIÊNCIA', 148, GROUND - 50, dark(0xf4f0dc, 0.4));

@@ -1,8 +1,8 @@
 import './style.css';
-import { BUILDS, BUILD_IDS, GOAL_KM, JOBS, MOLOTOV_COST, RES, RES_NAME, SKIES, TASKS, TASK_IDS, TRAITS, WEAPONS, beds, buildCost, fenceMax, upgradeCost, type Build, type Res, type Stock, type Task, type WeaponDef } from './data';
+import { FOES, BUILDS, BUILD_IDS, GOAL_KM, JOBS, MOLOTOV_COST, RES, RES_NAME, SKIES, TASKS, TASK_IDS, TRAITS, WEAPONS, beds, buildCost, fenceMax, upgradeCost, type Build, type Res, type Stock, type Task, type WeaponDef } from './data';
 import type { Ev } from './battle';
 import {
-  GOALS, PACKED, RAID_EVERY, WARN, answer, armAll, away, bagCap, bagUsed, brew, build, can, catchUp, claim, cured, damage, defenders, depart, dismiss, equip, fed, gift, giftCost, limit, maxHp, mealSize, newGame, partyOf,
+  markFoe, GOALS, PACKED, RAID_EVERY, WARN, answer, armAll, away, bagCap, bagUsed, brew, build, can, catchUp, claim, cured, damage, defenders, depart, dismiss, equip, fed, gift, giftCost, limit, maxHp, mealSize, newGame, partyOf,
   rates, recall, repair, repairCost, replan, scrap, scrapValue, setAlarm, setTask, stance, throwFire, tick, trade, upgrade, whyNot, xpNeed, type Orders, type Packed, type State,
 } from './engine';
 import type { Person, Stage as Stretch, Weapon } from './gen';
@@ -25,7 +25,9 @@ let s: State = saved?.state ?? newGame((Math.random() * 2 ** 31) | 0);
 let last = saved ? Math.min(saved.at, Date.now()) : Date.now();
 let mode: Mode = 'estrada', tab: 'gente' | 'obras' | 'vizinhos' | 'diario' = 'gente', open: number | null = null, sure = '', paused = false;
 let notes: { text: string; tone: string; until: number }[] = [];
-const stage = new Stage($('stage') as HTMLCanvasElement);
+const stage = new Stage($('stage') as HTMLCanvasElement, $('lens') as HTMLCanvasElement);
+/** Ritmo do relógio com o jogo aberto. */
+let pace = store2.get('cerca-viva.ritmo') === '2' ? 2 : 1;
 let volume = Number(store2.get('cerca-viva.som') ?? 0.6); setVolume(volume);
 
 // ---------- Peças de interface ----------
@@ -130,7 +132,7 @@ function paint() {
   const now = performance.now(); notes = notes.filter((x) => x.until > now);
   morph($('feed'), notes.slice(-2).map((x) => `<p class="${x.tone}">${esc(x.text)}</p>`).join(''));
   const m = (id: Mode, label: string, extra: string) => `<button data-do="olha:${id}" aria-pressed="${mode === id}">${label}${extra}</button>`;
-  morph($('modes'), m('estrada', 'Estrada', s.trip ? '' : '<span class="dot">!</span>') + m('acampamento', 'Acampamento', s.raid.battle ? '<span class="dot red">!</span>' : s.gate.length ? `<span class="dot">${s.gate.length}</span>` : ''));
+  morph($('modes'), m('estrada', 'Estrada', s.trip ? '' : '<span class="dot">!</span>') + m('acampamento', 'Acampamento', s.raid.battle ? '<span class="dot red">!</span>' : s.gate.length ? `<span class="dot">${s.gate.length}</span>` : '') + `<button data-do="ritmo" class="pace" title="Trocar o ritmo do jogo">Ritmo ${pace}×</button>`);
   morph($('panel'), mode === 'estrada' ? road() : home());
   const g = GOALS[s.goal];
   morph($('goal'), g ? `<div><small>Próxima meta</small><h3>${g.text}</h3></div>${g.done(s) ? `<button class="go" data-do="meta">Receber ${amounts(g.gift, false)}</button>` : `<span>${amounts(g.gift, false)}</span>`}` : '<div><small>Metas</small><h3>Tudo cumprido. A estrada continua depois do mar.</h3></div>');
@@ -157,6 +159,7 @@ function absorb(out: Ev[]) {
 const say = (why: string | null | undefined) => { if (why) { note(why, 'ruim', 3500); play('nao'); } return !why; };
 const STEP: Record<Packed, number> = { comida: 4, municao: 10, remedio: 1, molotov: 1 };
 const ACT: Record<string, (a: string[]) => void> = {
+  ritmo: () => { pace = pace === 1 ? 2 : 1; store2.set('cerca-viva.ritmo', String(pace)); },
   olha: ([m]) => { mode = m as Mode; }, aba: ([t]) => { tab = t as typeof tab; }, abre: ([id]) => { open = open === +id ? null : +id; },
   sair: () => { s.start = Math.min(s.start, s.maxKm + 1); const out: Ev[] = []; if (say(depart(s, out))) { mode = 'estrada'; absorb(out); } },
   km: ([d]) => { s.start = Math.max(1, Math.min(s.maxKm + 1, s.start + +d)); },
@@ -207,7 +210,8 @@ document.addEventListener('change', (e) => {
   else if (o) s.orders[o as 'full'] = t.checked;
   paint();
 });
-$('frame').addEventListener('pointermove', (e) => { $('stage').title = stage.under(s, e.clientX, e.clientY) ?? ''; });
+$('frame').addEventListener('pointermove', (e) => { const u = stage.at(s, e.clientX, e.clientY), f = u?.foe ? FOES[u.foe] : null; $('stage').title = f ? `${f.name}. ${f.text} Clique para o grupo mirar nele.` : ''; $('stage').style.cursor = f ? 'crosshair' : ''; });
+$('stage').addEventListener('click', (e) => { const u = stage.at(s, e.clientX, e.clientY); if (u) { markFoe(s, stage.mode === 'acampamento', u.id); play('clique'); } });
 
 // ---------- Uma aba por vez ----------
 
@@ -229,9 +233,11 @@ function loop() {
   const now = Date.now(); let dt = (now - last) / 1000; last = now;
   if (dt < 0) dt = 0;
   if (dt > 4) { const r = catchUp(s, Math.min(dt, AWAY_MAX)); stage.setMode('acampamento'); if (dt > 120) report(r); dt = 0; }
-  const out: Ev[] = [];
+  const out: Ev[] = []; let run = Math.min(dt, 4) * pace;
+  // Golpe decisivo: um instante quase parado.
+  if (stage.hold > 0) { stage.hold -= dt; run *= 0.12; }
   // Passos curtos mantêm a luta igual em telas lentas e rápidas.
-  for (let left = dt; left > 0; left -= 0.05) tick(s, Math.min(0.05, left), out);
+  for (let left = run; left > 0; left -= 0.05) tick(s, Math.min(0.05, left), out);
   absorb(out);
   stage.draw(s, Math.min(0.1, dt));
   if (now - painted > 200 || out.some((e) => e.t === 'scene')) { painted = now; paint(); }
